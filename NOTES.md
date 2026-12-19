@@ -22,6 +22,7 @@
 - Backbone prefill keeps only u, w in fp32; states, qd, kd and attn are bf16 (top-1 98.9%). All-bf16 gives 98.7%. The slot kernel is all-bf16 (its tolerances pass 4x).
 - cuBLAS GEMMs run at 44-46 TFLOPS (the 4060 Ti's bf16 peak); the GEMM layout makes no difference. Decode GEMVs inside the graph run at about 290 GB/s (the memory floor).
 - gdn_prefill launch settings were swept: the current ones are within 1% of the best.
+- A Triton skinny GEMM for decode (M <= 64) was rejected: inside the CUDA graph it is the same speed as cuBLAS (0.99x at B=1, 1.005x at B=32), so cuBLAS is kept, since it is better tuned for other GPUs.
 - int8 weight-only quantization was rejected: layers 97.96% top-1 (fail), LM head only 98.42% (too thin a margin).
 - Decode B=1 is at about 90% of the weight-read floor (1.6 GB per step); prefill is mostly cuBLAS GEMMs (near peak).
 
