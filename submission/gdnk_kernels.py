@@ -170,30 +170,30 @@ def gdn_decode(qkv, a, b, A_log, dt_bias, state):
 def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
                     w_ptr, u_ptr, qd_ptr, kd_ptr, at_ptr, cd_ptr, l_ptr, f_ptr, uw_ptr, T, NC, AS,
                     HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, SB: tl.constexpr, PREC: tl.constexpr,
-                    SCR: tl.constexpr):
-    # The 128-wide head dimension is handled as two 64-wide halves so every dot operand is at most 64 x 64.
+                    SCR: tl.constexpr, NQ: tl.constexpr):
+    # The 128-wide head dimension is processed in NQ slices of DD/NQ columns, so every dot operand is at most
+    # 64 x DD/NQ (NQ = 4: 32-wide slices, 18 KB of shared memory, so it also fits 64 KB GPUs such as the T4).
     ic = tl.program_id(0)
     bh = tl.program_id(1)
     bi = bh // HH
     h = bh % HH
     CC: tl.constexpr = 3 * HH * DD
-    DH: tl.constexpr = DD // 2
+    DQ: tl.constexpr = DD // NQ
     r = tl.arange(0, BT)
     t = ic * BT + r
     tm = t < T
-    d = tl.arange(0, DH)
+    d = tl.arange(0, DQ)
     base = qkv_ptr + bi * T * CC + t[:, None] * CC + h * DD + d[None, :]
     mk = tm[:, None]
-    q0 = tl.load(base, mask=mk, other=0.0).to(tl.float32)
-    q1 = tl.load(base + DH, mask=mk, other=0.0).to(tl.float32)
-    k0 = tl.load(base + HH * DD, mask=mk, other=0.0).to(tl.float32)
-    k1 = tl.load(base + HH * DD + DH, mask=mk, other=0.0).to(tl.float32)
-    nq = tl.rsqrt(tl.sum(q0 * q0, axis=1) + tl.sum(q1 * q1, axis=1) + 1e-6) * (1.0 / tl.sqrt(DD * 1.0))
-    nk = tl.rsqrt(tl.sum(k0 * k0, axis=1) + tl.sum(k1 * k1, axis=1) + 1e-6)
-    q0 = q0 * nq[:, None]
-    q1 = q1 * nq[:, None]
-    k0 = k0 * nk[:, None]
-    k1 = k1 * nk[:, None]
+    sq = tl.zeros([BT], dtype=tl.float32)
+    sk = tl.zeros([BT], dtype=tl.float32)
+    for qi in tl.static_range(NQ):                                   # pass 1: row norms of q and k
+        qv = tl.load(base + qi * DQ, mask=mk, other=0.0).to(tl.float32)
+        kv = tl.load(base + HH * DD + qi * DQ, mask=mk, other=0.0).to(tl.float32)
+        sq += tl.sum(qv * qv, axis=1)
+        sk += tl.sum(kv * kv, axis=1)
+    nq = tl.rsqrt(sq + 1e-6) * (1.0 / tl.sqrt(DD * 1.0))
+    nk = tl.rsqrt(sk + 1e-6)
     av = tl.load(a_ptr + (bi * T + t) * AS + h, mask=tm, other=0.0).to(tl.float32) + tl.load(dtb_ptr + h)
     sp = tl.where(av > 20.0, av, tl.log(1.0 + tl.exp(av)))
     g = tl.where(tm, -tl.exp(tl.load(alog_ptr + h)) * sp, 0.0)
@@ -203,18 +203,21 @@ def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
     diff = gc[:, None] - gc[None, :]
     lower = r[:, None] >= r[None, :]
     decay = tl.where(lower, tl.exp(tl.where(lower, diff, 0.0)), 0.0)
-    kk = tl.dot(k0, tl.trans(k0), input_precision=PREC) + tl.dot(k1, tl.trans(k1), input_precision=PREC)
-    L = tl.where(r[:, None] > r[None, :], kk * beta[:, None] * decay, 0.0)
-    qk = tl.dot(q0, tl.trans(k0), input_precision=PREC) + tl.dot(q1, tl.trans(k1), input_precision=PREC)
-    tl.store(at_ptr + (bh * NC + ic) * BT * BT + r[:, None] * BT + r[None, :], (qk * decay).to(at_ptr.dtype.element_ty))
     eg = tl.exp(gc)
     ekd = tl.exp(gl - gc)
     ob = (bh * NC + ic) * BT * DD + r[:, None] * DD + d[None, :]
+    kk = tl.zeros([BT, BT], dtype=tl.float32)
+    qk = tl.zeros([BT, BT], dtype=tl.float32)
+    for qi in tl.static_range(NQ):                                   # pass 2: kk^T, qk^T and the decayed q, k
+        qv = tl.load(base + qi * DQ, mask=mk, other=0.0).to(tl.float32) * nq[:, None]
+        kv = tl.load(base + HH * DD + qi * DQ, mask=mk, other=0.0).to(tl.float32) * nk[:, None]
+        kk += tl.dot(kv, tl.trans(kv), input_precision=PREC)
+        qk += tl.dot(qv, tl.trans(kv), input_precision=PREC)
+        tl.store(qd_ptr + ob + qi * DQ, (qv * eg[:, None]).to(qd_ptr.dtype.element_ty))
+        tl.store(kd_ptr + ob + qi * DQ, (kv * ekd[:, None]).to(kd_ptr.dtype.element_ty))
+    L = tl.where(r[:, None] > r[None, :], kk * beta[:, None] * decay, 0.0)
+    tl.store(at_ptr + (bh * NC + ic) * BT * BT + r[:, None] * BT + r[None, :], (qk * decay).to(at_ptr.dtype.element_ty))
     tl.store(cd_ptr + bh * NC + ic, tl.exp(gl))
-    tl.store(qd_ptr + ob, (q0 * eg[:, None]).to(qd_ptr.dtype.element_ty))
-    tl.store(qd_ptr + ob + DH, (q1 * eg[:, None]).to(qd_ptr.dtype.element_ty))
-    tl.store(kd_ptr + ob, (k0 * ekd[:, None]).to(kd_ptr.dtype.element_ty))
-    tl.store(kd_ptr + ob + DH, (k1 * ekd[:, None]).to(kd_ptr.dtype.element_ty))
     # Solve (I + L) [u | w] = [beta v | beta e^gc k] by block forward substitution over SB-row blocks:
     #   X_i = inv(I + L_ii) (RHS_i - sum_{j<i} L_ij X_j).
     # inv(I + L_ii) is a small SB x SB forward substitution; the rest are tensor-core dots. L and the per-row
@@ -315,6 +318,11 @@ H_DTYPE = torch.bfloat16    # per-chunk start states
 INTER_DTYPE = torch.bfloat16  # w, u/vn, qd, kd, attn
 BV_STATE, BV_OUT = 16, 64
 PREP_SB, PREP_WARPS, STATE_WARPS, OUT_WARPS = 16, 4, 4, 8          # swept on a 4060 Ti
+PREP_NQ = 4                     # head-dim slices in stage 1: 18 KB of shared memory, fits 64 KB GPUs such as the T4
+
+
+def _prep_nq(dev):
+    return PREP_NQ
 
 
 def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, wu_dtype=None, h_dtype=None, qk_dtype=None):
@@ -336,7 +344,8 @@ def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, wu_dtype=None, h_d
     lsc = torch.empty(B * H, NC, CHUNK, CHUNK, **f32)          # scratch: L per chunk
     fsc = torch.empty(B * H, NC, 2, CHUNK, **f32)              # scratch: beta and beta e^gc per chunk
     _gdn_chunk_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, w, u, qd, kd, at, cd, lsc, fsc, uw, T, NC, ab_stride,
-                                 HH=H, DD=D, BT=CHUNK, SB=PREP_SB, PREC=PREFILL_PREC, SCR=scr, num_warps=PREP_WARPS, num_stages=1)
+                                 HH=H, DD=D, BT=CHUNK, SB=PREP_SB, PREC=PREFILL_PREC, SCR=scr, NQ=_prep_nq(dev),
+                                 num_warps=PREP_WARPS, num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
     hst = torch.empty(B * H, NC, D, D, device=dev, dtype=h_dtype or H_DTYPE)
     _gdn_chunk_state[(D // BV_STATE, B * H)](w, u, kd, cd, hst, S, NC, DD=D, BT=CHUNK, BV=BV_STATE,
