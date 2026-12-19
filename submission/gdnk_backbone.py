@@ -128,6 +128,11 @@ def _attn_decode_kernel(q_ptr, kc_ptr, vc_ptr, p_ptr, PS, pos_ptr, o_ptr, ML, sc
 
 
 # ============================================================================ the backbone
+import os
+_dt = {"bf16": torch.bfloat16, "fp32": torch.float32}
+BB_INTER = _dt[os.environ.get("GDNK_INTER", "fp32")]      # precision of the prefill intermediates in the backbone
+BB_H = _dt[os.environ.get("GDNK_H", "fp32")]
+
 class _State:
     """Everything one batch shape needs, at fixed addresses (so a captured decode graph stays valid)."""
 
@@ -188,7 +193,7 @@ class Backbone:
             M = B
         else:
             y = conv1d_prefill_into(proj, PS, B, T, L["conv_w"], st.conv[i])
-            o = gdn_prefill_into(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i])
+            o = gdn_prefill_into(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], BB_INTER, BB_H)
             M = B * T
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
         return F.linear(yn.view(M, H * D), L["out"])

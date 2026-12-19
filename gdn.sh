@@ -13,9 +13,10 @@ mkdir -p results
 OUT=results/$TS-$MODE
 B64=$(base64 < remote_run.sh | tr -d '\n')
 ARGS=$(printf '%q ' "$MODE" "$@")
+ENVS=$(env | grep '^GDNK_[A-Z_]*=[A-Za-z0-9_.]*$' | tr '\n' ' ' || true)   # experiment switches
 # The script travels as an argument and the code as a tar on stdin, both inside the encrypted SSH channel.
 COPYFILE_DISABLE=1 tar --exclude='.build' --exclude='__pycache__' --exclude='score.json' -czf - -C submission . \
-  | ssh -o ServerAliveInterval=30 user7 "bash -c \"\$(echo $B64 | base64 -d)\" remote_run $ARGS" \
+  | ssh -o ServerAliveInterval=30 user7 "$ENVS bash -c \"\$(echo $B64 | base64 -d)\" remote_run $ARGS" \
     > "$OUT.stdout" 2> "$OUT.log"
 RC=$?
 tail -n 60 "$OUT.log"

@@ -164,10 +164,11 @@ def gdn_decode(qkv, a, b, A_log, dt_bias, state):
 # the cumulative log-decay gc, the intra-chunk matrices, and solves the unit-lower-triangular system I + L by
 # block forward substitution.
 # It writes w, u (the WY form), qd = q e^gc, kd = k e^(gc_last - gc), the masked attn matrix, and e^gc_last.
-# Stage 2, one program per (value block, b*h), walks the chunks in order and carries the 128 x BV state.
+# Stage 2 (sequential over chunks) carries only the 128 x BV state and saves it at every chunk start; stage 3 then
+# computes all chunk outputs in parallel. (Same split as flash-linear-attention's chunk_fwd_h / chunk_fwd_o.)
 @triton.jit
 def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
-                    w_ptr, u_ptr, qd_ptr, kd_ptr, at_ptr, cd_ptr, l_ptr, f_ptr, T, NC, AS,
+                    w_ptr, u_ptr, qd_ptr, kd_ptr, at_ptr, cd_ptr, l_ptr, f_ptr, uw_ptr, T, NC, AS,
                     HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, SB: tl.constexpr, PREC: tl.constexpr):
     # The 128-wide head dimension is handled as two 64-wide halves so every dot operand is at most 64 x 64.
     ic = tl.program_id(0)
@@ -204,15 +205,15 @@ def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
     kk = tl.dot(k0, tl.trans(k0), input_precision=PREC) + tl.dot(k1, tl.trans(k1), input_precision=PREC)
     L = tl.where(r[:, None] > r[None, :], kk * beta[:, None] * decay, 0.0)
     qk = tl.dot(q0, tl.trans(k0), input_precision=PREC) + tl.dot(q1, tl.trans(k1), input_precision=PREC)
-    tl.store(at_ptr + (bh * NC + ic) * BT * BT + r[:, None] * BT + r[None, :], qk * decay)
+    tl.store(at_ptr + (bh * NC + ic) * BT * BT + r[:, None] * BT + r[None, :], (qk * decay).to(at_ptr.dtype.element_ty))
     eg = tl.exp(gc)
     ekd = tl.exp(gl - gc)
     ob = (bh * NC + ic) * BT * DD + r[:, None] * DD + d[None, :]
     tl.store(cd_ptr + bh * NC + ic, tl.exp(gl))
-    tl.store(qd_ptr + ob, q0 * eg[:, None])
-    tl.store(qd_ptr + ob + DH, q1 * eg[:, None])
-    tl.store(kd_ptr + ob, k0 * ekd[:, None])
-    tl.store(kd_ptr + ob + DH, k1 * ekd[:, None])
+    tl.store(qd_ptr + ob, (q0 * eg[:, None]).to(qd_ptr.dtype.element_ty))
+    tl.store(qd_ptr + ob + DH, (q1 * eg[:, None]).to(qd_ptr.dtype.element_ty))
+    tl.store(kd_ptr + ob, (k0 * ekd[:, None]).to(kd_ptr.dtype.element_ty))
+    tl.store(kd_ptr + ob + DH, (k1 * ekd[:, None]).to(kd_ptr.dtype.element_ty))
     # Solve (I + L) [u | w] = [beta v | beta e^gc k] by block forward substitution over SB-row blocks:
     #   X_i = inv(I + L_ii) (RHS_i - sum_{j<i} L_ij X_j).
     # inv(I + L_ii) is a small SB x SB forward substitution; the rest are tensor-core dots. L and the per-row
@@ -226,6 +227,7 @@ def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
     s = tl.arange(0, SB)
     df = tl.arange(0, DD)
     cb = (bh * NC + ic) * BT * DD
+    cb2 = 2 * cb
     for i in tl.static_range(BT // SB):
         rows = i * SB + s
         Lii = tl.load(l_ptr + lb + rows[:, None] * BT + rows[None, :])
@@ -244,63 +246,92 @@ def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
         for j in tl.static_range(i):
             cols = j * SB + s
             Lij = tl.load(l_ptr + lb + rows[:, None] * BT + cols[None, :])
-            rv -= tl.dot(Lij, tl.load(u_ptr + cb + cols[:, None] * DD + df[None, :]), input_precision=PREC)
-            rk -= tl.dot(Lij, tl.load(w_ptr + cb + cols[:, None] * DD + df[None, :]), input_precision=PREC)
-        tl.store(u_ptr + cb + rows[:, None] * DD + df[None, :], tl.dot(X, rv, input_precision=PREC))
-        tl.store(w_ptr + cb + rows[:, None] * DD + df[None, :], tl.dot(X, rk, input_precision=PREC))
+            rv -= tl.dot(Lij, tl.load(uw_ptr + cb2 + cols[:, None] * DD + df[None, :]), input_precision=PREC)
+            rk -= tl.dot(Lij, tl.load(uw_ptr + cb2 + BT * DD + cols[:, None] * DD + df[None, :]), input_precision=PREC)
+        xu = tl.dot(X, rv, input_precision=PREC)
+        xw = tl.dot(X, rk, input_precision=PREC)
+        tl.store(uw_ptr + cb2 + rows[:, None] * DD + df[None, :], xu)               # fp32 copies for later blocks
+        tl.store(uw_ptr + cb2 + BT * DD + rows[:, None] * DD + df[None, :], xw)
+        tl.store(u_ptr + cb + rows[:, None] * DD + df[None, :], xu.to(u_ptr.dtype.element_ty))
+        tl.store(w_ptr + cb + rows[:, None] * DD + df[None, :], xw.to(w_ptr.dtype.element_ty))
         tl.debug_barrier()
 
 
 @triton.jit
-def _gdn_chunk_scan(w_ptr, u_ptr, qd_ptr, kd_ptr, at_ptr, cd_ptr, o_ptr, s_ptr, T, NC,
-                    HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, BV: tl.constexpr, PREC: tl.constexpr):
+def _gdn_chunk_state(w_ptr, u_ptr, kd_ptr, cd_ptr, h_ptr, s_ptr, NC,
+                     DD: tl.constexpr, BT: tl.constexpr, BV: tl.constexpr, PREC: tl.constexpr):
+    """Sequential over chunks, one program per (value block, b*h): only the state recurrence.
+    Saves the state at the start of every chunk (h) and overwrites u with vn = u - w S."""
     pid_v = tl.program_id(0)
     bh = tl.program_id(1)
-    bi = bh // HH
-    h = bh % HH
     r = tl.arange(0, BT)
     d = tl.arange(0, DD)
     vd = pid_v * BV + tl.arange(0, BV)
     S = tl.zeros((DD, BV), dtype=tl.float32)
     for ic in range(NC):
         cb = (bh * NC + ic) * BT * DD
+        tl.store(h_ptr + (bh * NC + ic).to(tl.int64) * DD * DD + d[:, None] * DD + vd[None, :], S.to(h_ptr.dtype.element_ty))
         w = tl.load(w_ptr + cb + r[:, None] * DD + d[None, :])
-        qd = tl.load(qd_ptr + cb + r[:, None] * DD + d[None, :])
+        up = u_ptr + cb + r[:, None] * DD + vd[None, :]
+        vn = tl.load(up).to(tl.float32) - tl.dot(w, S.to(w.dtype), input_precision=PREC)
+        tl.store(up, vn.to(u_ptr.dtype.element_ty))
         kd = tl.load(kd_ptr + cb + r[:, None] * DD + d[None, :])
-        u = tl.load(u_ptr + cb + r[:, None] * DD + vd[None, :])
-        at = tl.load(at_ptr + (bh * NC + ic) * BT * BT + r[:, None] * BT + r[None, :])
-        cd = tl.load(cd_ptr + bh * NC + ic)
-        vn = u - tl.dot(w, S, input_precision=PREC)
-        o = tl.dot(qd, S, input_precision=PREC) + tl.dot(at, vn, input_precision=PREC)
-        S = S * cd + tl.dot(tl.trans(kd), vn, input_precision=PREC)
-        t = ic * BT + r
-        tl.store(o_ptr + ((bi * T + t[:, None]) * HH + h) * DD + vd[None, :], o.to(tl.bfloat16), mask=t[:, None] < T)
+        S = S * tl.load(cd_ptr + bh * NC + ic) + tl.dot(tl.trans(kd), vn.to(kd.dtype), input_precision=PREC)
     tl.store(s_ptr + bh * DD * DD + d[:, None] * DD + vd[None, :], S)
 
 
+@triton.jit
+def _gdn_chunk_out(qd_ptr, at_ptr, h_ptr, vn_ptr, o_ptr, T, NC,
+                   HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, BV: tl.constexpr, PREC: tl.constexpr):
+    """Parallel over (chunk, value block, b*h): o = (q e^gc) h + attn vn."""
+    ic = tl.program_id(0)
+    pid_v = tl.program_id(1)
+    bh = tl.program_id(2)
+    bi = bh // HH
+    h = bh % HH
+    r = tl.arange(0, BT)
+    d = tl.arange(0, DD)
+    vd = pid_v * BV + tl.arange(0, BV)
+    cb = (bh * NC + ic) * BT * DD
+    qd = tl.load(qd_ptr + cb + r[:, None] * DD + d[None, :])
+    hs = tl.load(h_ptr + (bh * NC + ic).to(tl.int64) * DD * DD + d[:, None] * DD + vd[None, :])
+    at = tl.load(at_ptr + (bh * NC + ic) * BT * BT + r[:, None] * BT + r[None, :])
+    vn = tl.load(vn_ptr + cb + r[:, None] * DD + vd[None, :])
+    o = tl.dot(qd, hs.to(qd.dtype), input_precision=PREC) + tl.dot(at, vn.to(at.dtype), input_precision=PREC)
+    t = ic * BT + r
+    tl.store(o_ptr + ((bi * T + t[:, None]) * HH + h) * DD + vd[None, :], o.to(tl.bfloat16), mask=t[:, None] < T)
+
+
 PREFILL_PREC = "tf32"
+H_DTYPE = torch.bfloat16    # per-chunk start states
+INTER_DTYPE = torch.bfloat16  # w, u/vn, qd, kd, attn
+BV_STATE, BV_OUT = 16, 64
 
 
-def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S):
+def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, inter_dtype=None, h_dtype=None):
     """qkv [B,T,C] contiguous; a, b: B*T rows of stride ab_stride; writes the final state into S. Returns o."""
     B, T, _ = qkv.shape
     NC = triton.cdiv(T, CHUNK)
     dev = qkv.device
     f32 = dict(device=dev, dtype=torch.float32)
-    w = torch.empty(B * H, NC, CHUNK, D, **f32)
+    it = dict(device=dev, dtype=inter_dtype or INTER_DTYPE)
+    w = torch.empty(B * H, NC, CHUNK, D, **it)
     u = torch.empty_like(w)
     qd = torch.empty_like(w)
     kd = torch.empty_like(w)
-    at = torch.empty(B * H, NC, CHUNK, CHUNK, **f32)
+    at = torch.empty(B * H, NC, CHUNK, CHUNK, **it)
+    uw = torch.empty(B * H, NC, 2, CHUNK, D, **f32)            # scratch: fp32 u, w for the block solve
     cd = torch.empty(B * H, NC, **f32)
     lsc = torch.empty(B * H, NC, CHUNK, CHUNK, **f32)          # scratch: L per chunk
     fsc = torch.empty(B * H, NC, 2, CHUNK, **f32)              # scratch: beta and beta e^gc per chunk
-    _gdn_chunk_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, w, u, qd, kd, at, cd, lsc, fsc, T, NC, ab_stride,
+    _gdn_chunk_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, w, u, qd, kd, at, cd, lsc, fsc, uw, T, NC, ab_stride,
                                  HH=H, DD=D, BT=CHUNK, SB=16, PREC=PREFILL_PREC, num_warps=4, num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
-    BV = 32
-    _gdn_chunk_scan[(D // BV, B * H)](w, u, qd, kd, at, cd, o, S, T, NC,
-                                      HH=H, DD=D, BT=CHUNK, BV=BV, PREC=PREFILL_PREC, num_warps=4, num_stages=1)
+    hst = torch.empty(B * H, NC, D, D, device=dev, dtype=h_dtype or H_DTYPE)
+    _gdn_chunk_state[(D // BV_STATE, B * H)](w, u, kd, cd, hst, S, NC, DD=D, BT=CHUNK, BV=BV_STATE,
+                                             PREC=PREFILL_PREC, num_warps=4, num_stages=2)
+    _gdn_chunk_out[(NC, D // BV_OUT, B * H)](qd, at, hst, u, o, T, NC, HH=H, DD=D, BT=CHUNK, BV=BV_OUT,
+                                             PREC=PREFILL_PREC, num_warps=4, num_stages=1)
     return o
 
 
