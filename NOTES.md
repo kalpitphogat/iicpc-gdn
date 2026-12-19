@@ -23,6 +23,7 @@
 - cuBLAS GEMMs run at 44-46 TFLOPS (the 4060 Ti's bf16 peak); the GEMM layout makes no difference. Decode GEMVs inside the graph run at about 290 GB/s (the memory floor).
 - gdn_prefill launch settings were swept: the current ones are within 1% of the best.
 - A Triton skinny GEMM for decode (M <= 64) was rejected: inside the CUDA graph it is the same speed as cuBLAS (0.99x at B=1, 1.005x at B=32), so cuBLAS is kept, since it is better tuned for other GPUs.
+- Fusing the causal conv into gdn_prefill's first stage was rejected: 0.97-0.98x (slower; the 4 shifted loads per element cost more than the saved round trip) and slightly different logits.
 - int8 weight-only quantization was rejected: layers 97.96% top-1 (fail), LM head only 98.42% (too thin a margin).
 - Decode B=1 is at about 90% of the weight-read floor (1.6 GB per step); prefill is mostly cuBLAS GEMMs (near peak).
 
@@ -49,5 +50,5 @@
 - [ ] submit dist/submission (and the presentation) through the organizers' portal before the deadline
 
 ## Possible further work (small expected gains on the 4060 Ti)
-- Fuse the conv into the gdn_prefill preparation kernel, and silu*mul into a custom down-GEMM (each about 3-5% of prefill).
+- (Tried) conv fused into the gdn_prefill preparation kernel: slower. A silu*mul custom down-GEMM was not tried (cuBLAS is at peak).
 - Re-tune block sizes on the scoring GPU (H100/A100 have different SM counts and bandwidth).
