@@ -193,6 +193,20 @@ class _State:
         self.out = None
 
 
+class _StateView:
+    """Batch rows [b0, b1) of a _State (views into the same buffers), for prefill in groups."""
+
+    def __init__(self, st, b0, b1):
+        self.B, self.ML, self.pos = b1 - b0, st.ML, st.pos
+        self.conv = {i: t[b0:b1] for i, t in st.conv.items()}
+        self.ssm = {i: t[b0:b1] for i, t in st.ssm.items()}
+        self.kc = {i: t[b0:b1] for i, t in st.kc.items()}
+        self.vc = {i: t[b0:b1] for i, t in st.vc.items()}
+
+
+PREFILL_TOKENS = 16384
+
+
 class Backbone:
     def __init__(self, weights, dims):
         W, d = weights, dims
@@ -292,10 +306,18 @@ class Backbone:
             self.st = _State(self, B, max_len)
         st = self.st
         st.pos.zero_()
-        h = F.embedding(input_ids.reshape(-1), self.embed)
-        x = self._layers(h, st, B, T)
+        # Sequences are independent, so a large batch is processed in groups of at most PREFILL_TOKENS tokens:
+        # this bounds the activation and scratch memory (64 x 4096 tokens at once would need ~15 GB more).
+        G = max(1, min(B, PREFILL_TOKENS // T))
+        out = []
+        for b0 in range(0, B, G):
+            b1 = min(B, b0 + G)
+            sv = st if (b0, b1) == (0, B) else _StateView(st, b0, b1)
+            h = F.embedding(input_ids[b0:b1].reshape(-1), self.embed)
+            x = self._layers(h, sv, b1 - b0, T)
+            out.append(F.linear(x.view(b1 - b0, T, -1)[:, -1], self.head))
         st.pos.fill_(T)
-        return F.linear(x.view(B, T, -1)[:, -1], self.head)
+        return out[0] if len(out) == 1 else torch.cat(out)
 
     @torch.no_grad()
     def decode(self, input_ids):
