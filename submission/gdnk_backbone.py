@@ -96,35 +96,73 @@ def _attn_prep_kernel(p_ptr, PS, qw_ptr, kw_ptr, invf_ptr, pos_ptr, q_ptr, kc_pt
 
 
 @triton.jit
-def _attn_decode_kernel(q_ptr, kc_ptr, vc_ptr, p_ptr, PS, pos_ptr, o_ptr, ML, scale,
-                        NH: tl.constexpr, NKV: tl.constexpr, HD: tl.constexpr, BN: tl.constexpr):
-    """One query token per sequence over the cached keys 0..pos (online softmax), times sigmoid(gate)."""
+def _attn_decode_split(q_ptr, kc_ptr, vc_ptr, pos_ptr, pm_ptr, pl_ptr, pa_ptr, ML, NS, scale,
+                       NH: tl.constexpr, NKV: tl.constexpr, HD: tl.constexpr, CH: tl.constexpr, BN: tl.constexpr):
+    """Split-K decode attention. Program (b, kv head, split): the G = NH / NKV query heads of this kv head against
+    keys [split * CH, split * CH + CH) of the cache (one tensor-core dot for all G heads), online softmax; writes the
+    partial max, sum and weighted values. Splits past the current length write an empty partial."""
     b = tl.program_id(0)
-    h = tl.program_id(1)
-    kv = h // (NH // NKV)
+    kv = tl.program_id(1)
+    sp = tl.program_id(2)
+    G: tl.constexpr = NH // NKV
+    GP: tl.constexpr = 16                                               # G padded to the minimum dot size
     L = tl.load(pos_ptr) + 1
     d = tl.arange(0, HD)
-    q = tl.load(q_ptr + (b * NH + h) * HD + d).to(tl.float32) * scale
+    g = tl.arange(0, GP)
+    gm = g < G
+    q = tl.load(q_ptr + (b * NH + kv * G + g[:, None]) * HD + d[None, :], mask=gm[:, None], other=0.0)
     base = (b.to(tl.int64) * NKV + kv) * ML * HD
-    m_i = tl.full([], float("-inf"), tl.float32)
-    l_i = tl.full([], 0.0, tl.float32)
-    acc = tl.zeros([HD], dtype=tl.float32)
-    for s in range(0, L, BN):
+    m_i = tl.full([GP], float("-inf"), tl.float32)
+    l_i = tl.zeros([GP], dtype=tl.float32)
+    acc = tl.zeros([GP, HD], dtype=tl.float32)
+    start = sp * CH
+    end = tl.minimum(start + CH, L)
+    for s in range(start, end, BN):
         n = s + tl.arange(0, BN)
-        mk = n < L
-        k = tl.load(kc_ptr + base + n[:, None] * HD + d[None, :], mask=mk[:, None], other=0.0).to(tl.float32)
-        sc = tl.where(mk, tl.sum(k * q[None, :], axis=1), float("-inf"))
-        m_new = tl.maximum(m_i, tl.max(sc, axis=0))
-        p = tl.exp(sc - m_new)
+        mk = n < end
+        k = tl.load(kc_ptr + base + n[:, None] * HD + d[None, :], mask=mk[:, None], other=0.0)
+        sc = tl.dot(q, tl.trans(k)) * scale
+        sc = tl.where(mk[None, :], sc, float("-inf"))
+        m_new = tl.maximum(m_i, tl.max(sc, axis=1))
+        p = tl.exp(sc - m_new[:, None])
         alpha = tl.exp(m_i - m_new)
-        v = tl.load(vc_ptr + base + n[:, None] * HD + d[None, :], mask=mk[:, None], other=0.0).to(tl.float32)
-        acc = acc * alpha + tl.sum(p[:, None] * v, axis=0)
-        l_i = l_i * alpha + tl.sum(p, axis=0)
+        v = tl.load(vc_ptr + base + n[:, None] * HD + d[None, :], mask=mk[:, None], other=0.0)
+        acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
+        l_i = l_i * alpha + tl.sum(p, axis=1)
         m_i = m_new
-    out = (acc / l_i).to(tl.bfloat16).to(tl.float32)
+    pb = ((b * NKV + kv) * NS + sp) * G + g
+    tl.store(pm_ptr + pb, m_i, mask=gm)
+    tl.store(pl_ptr + pb, l_i, mask=gm)
+    tl.store(pa_ptr + pb[:, None].to(tl.int64) * HD + d[None, :], acc, mask=gm[:, None])
+
+
+@triton.jit
+def _attn_decode_merge(pm_ptr, pl_ptr, pa_ptr, p_ptr, PS, o_ptr, NS,
+                       NH: tl.constexpr, NKV: tl.constexpr, HD: tl.constexpr):
+    """Merge the splits of one (b, query head), then multiply by sigmoid(gate)."""
+    b = tl.program_id(0)
+    h = tl.program_id(1)
+    G: tl.constexpr = NH // NKV
+    kv = h // G
+    gi = h % G
+    d = tl.arange(0, HD)
+    M = tl.full([], float("-inf"), tl.float32)
+    for sp in range(NS):
+        M = tl.maximum(M, tl.load(pm_ptr + ((b * NKV + kv) * NS + sp) * G + gi))
+    l = tl.full([], 0.0, tl.float32)
+    acc = tl.zeros([HD], dtype=tl.float32)
+    for sp in range(NS):
+        pb = ((b * NKV + kv) * NS + sp) * G + gi
+        wgt = tl.exp(tl.load(pm_ptr + pb) - M)                          # 0 for empty splits (max = -inf)
+        l += wgt * tl.load(pl_ptr + pb)
+        acc += wgt * tl.load(pa_ptr + pb.to(tl.int64) * HD + d)
+    out = (acc / l).to(tl.bfloat16).to(tl.float32)
     gate = tl.load(p_ptr + b.to(tl.int64) * PS + h * 2 * HD + HD + d).to(tl.float32)
     sg = tl.sigmoid(gate).to(tl.bfloat16).to(tl.float32)
     tl.store(o_ptr + (b * NH + h) * HD + d, (out * sg).to(tl.bfloat16))
+
+
+ATTN_CH = 64          # keys per split in decode attention
 
 
 # ============================================================================ the backbone
@@ -144,6 +182,11 @@ class _State:
         self.kc = {i: torch.zeros(B, d.n_kv_heads, ML, d.head_dim, device=dev, dtype=torch.bfloat16) for i in d.attn_layers}
         self.vc = {i: torch.zeros_like(self.kc[i]) for i in d.attn_layers}
         self.pos = torch.zeros(1, device=dev, dtype=torch.int32)       # position of the next token
+        G = d.n_heads // d.n_kv_heads
+        self.ns = triton.cdiv(ML, ATTN_CH)                              # decode-attention splits (fixed per shape)
+        self.pm = torch.empty(B, d.n_kv_heads, self.ns, G, device=dev, dtype=torch.float32)
+        self.pl = torch.empty_like(self.pm)
+        self.pa = torch.empty(B, d.n_kv_heads, self.ns, G, d.head_dim, device=dev, dtype=torch.float32)
         self.ids = torch.zeros(B, device=dev, dtype=torch.int64)
         self.graph = None
         self.out = None
@@ -180,6 +223,7 @@ class Backbone:
         self.inv_freq = 1.0 / (d.rope_theta ** (torch.arange(0, rd, 2, dtype=torch.float, device=self.device) / rd))
         C = d.conv_dim
         self.z_off, self.b_off, self.a_off = C, C + H * D, C + H * D + H
+        self.head = self.embed                                          # tied LM head
         self.st = None
 
     # ------------------------------------------------------------------ mixers
@@ -209,8 +253,9 @@ class Backbone:
                                          st.ML, max(T, 1), d.eps, NH=NH, NKV=NKV, HD=HD, RD=d.rotary_dim, num_warps=4)
         if T == 0:
             o = torch.empty(B, NH * HD, device=x.device, dtype=x.dtype)
-            _attn_decode_kernel[(B, NH)](q, st.kc[i], st.vc[i], proj, PS, st.pos, o, st.ML, HD ** -0.5,
-                                         NH=NH, NKV=NKV, HD=HD, BN=32, num_warps=4)
+            _attn_decode_split[(B, NKV, st.ns)](q, st.kc[i], st.vc[i], st.pos, st.pm, st.pl, st.pa, st.ML, st.ns,
+                                                HD ** -0.5, NH=NH, NKV=NKV, HD=HD, CH=ATTN_CH, BN=32, num_warps=4)
+            _attn_decode_merge[(B, NH)](st.pm, st.pl, st.pa, proj, PS, o, st.ns, NH=NH, NKV=NKV, HD=HD, num_warps=4)
         else:
             qh = q.view(B, T, NH, HD).transpose(1, 2)
             K, V = st.kc[i][:, :, :T], st.vc[i][:, :, :T]
@@ -233,7 +278,7 @@ class Backbone:
     def _decode_step(self, st):
         h = F.embedding(st.ids, self.embed)
         x = self._layers(h, st, st.B, 0)
-        logits = F.linear(x, self.embed)
+        logits = F.linear(x, self.head)
         st.pos.add_(1)
         return logits
 
@@ -249,7 +294,7 @@ class Backbone:
         h = F.embedding(input_ids.reshape(-1), self.embed)
         x = self._layers(h, st, B, T)
         st.pos.fill_(T)
-        return F.linear(x.view(B, T, -1)[:, -1], self.embed)
+        return F.linear(x.view(B, T, -1)[:, -1], self.head)
 
     @torch.no_grad()
     def decode(self, input_ids):

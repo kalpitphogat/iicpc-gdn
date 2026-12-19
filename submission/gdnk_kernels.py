@@ -149,7 +149,7 @@ def _gdn_decode_kernel(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr, s_ptr, o_ptr, A
 def gdn_decode_strided(qkv, a, b, ab_stride, A_log, dt_bias, state):
     B = qkv.shape[0]
     o = torch.empty(B, H, D, device=qkv.device, dtype=qkv.dtype)
-    BV = 16 if B < 32 else 32
+    BV = 16 if B >= 128 else 32                  # swept on a 4060 Ti: near the memory-bandwidth floor
     _gdn_decode_kernel[(D // BV, B * H)](qkv, a, b, A_log, dt_bias, state, o, ab_stride, HH=H, DD=D, BV=BV, num_warps=4)
     return o
 

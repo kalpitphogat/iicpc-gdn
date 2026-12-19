@@ -1,0 +1,29 @@
+{
+  "submission": "/dev/shm/.k.cxwYVihpM0/sub",
+  "kernels_provided": [
+    "conv1d_prefill",
+    "conv1d_decode",
+    "gdn_prefill",
+    "gdn_decode",
+    "gated_rmsnorm"
+  ],
+  "own_backbone": true,
+  "gpu": "NVIDIA GeForce RTX 4060 Ti",
+  "e2e": {
+    "correctness": {
+      "top1": 0.9795560240745544,
+      "top1_strict": 0.9684579372406006,
+      "positions": 1712,
+      "mismatches": 35,
+      "kl_mean": 0.002229858150763447,
+      "kl_max": 0.02234238627864784,
+      "finite": true,
+      "passed": false
+    },
+    "timing": [],
+    "speedup": 0.0,
+    "test_set": "data/dev_test_set.json",
+    "shared_weights": true
+  },
+  "wall_seconds": 31.8
+}
