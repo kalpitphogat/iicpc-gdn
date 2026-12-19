@@ -1,0 +1,199 @@
+{
+  "submission": "/dev/shm/.k.kZ9psv6nZA/sub",
+  "kernels_provided": [
+    "conv1d_prefill",
+    "conv1d_decode",
+    "gdn_prefill",
+    "gdn_decode",
+    "gated_rmsnorm"
+  ],
+  "own_backbone": true,
+  "gpu": "NVIDIA GeForce RTX 4060 Ti",
+  "kernels": {
+    "gdn_prefill": {
+      "provided": true,
+      "passed": false,
+      "speedup": 0.0,
+      "correctness": [
+        {
+          "case": "shape 1x1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0026723463705976133,
+              "max_rel": 0.0041841004184100415
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0007619889581350815,
+              "max_rel": 0.0009297440744991589
+            }
+          ]
+        },
+        {
+          "case": "shape 2x37",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0019733747751705505,
+              "max_rel": 0.005128205128205128
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0007711203300013871,
+              "max_rel": 0.0008659009311356071
+            }
+          ]
+        },
+        {
+          "case": "shape 1x64",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.001983129442947399,
+              "max_rel": 0.005076142131979695
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0007915839824958539,
+              "max_rel": 0.0008755252748366996
+            }
+          ]
+        },
+        {
+          "case": "shape 3x1000",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.002010670746541575,
+              "max_rel": 0.003787878787878788
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0008785136878838947,
+              "max_rel": 0.0010982722158253213
+            }
+          ]
+        },
+        {
+          "case": "shape 1x4096",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0020298611125723915,
+              "max_rel": 0.0037313432835820895
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0009012630759729117,
+              "max_rel": 0.0010155870310669386
+            }
+          ]
+        },
+        {
+          "case": "shape 4x2048",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.002018336113066224,
+              "max_rel": 0.00684931506849315
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0008829913785702898,
+              "max_rel": 0.00103603925118431
+            }
+          ]
+        },
+        {
+          "case": "shape 1x16384",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.001998453435111363,
+              "max_rel": 0.007142857142857143
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0008559489592970718,
+              "max_rel": 0.000959726137253113
+            }
+          ]
+        },
+        {
+          "case": "real activations #0",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0014440118817218035,
+              "max_rel": 0.005952380952380952
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0006022694798116188,
+              "max_rel": 0.0005862239852390361
+            }
+          ]
+        },
+        {
+          "case": "real activations #1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0018830232547130052,
+              "max_rel": 0.005208333333333333
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0005907574507650308,
+              "max_rel": 0.0006732825517933894
+            }
+          ]
+        },
+        {
+          "case": "real activations #2",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0014849605718394638,
+              "max_rel": 0.004405286343612335
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0005394453019202997,
+              "max_rel": 0.00043007480478435305
+            }
+          ]
+        }
+      ],
+      "timing": [
+        {
+          "shape": "1x4096",
+          "baseline_ms": 14.364,
+          "submission_ms": 7.275,
+          "speedup": 1.9745,
+          "reps": 16
+        },
+        {
+          "shape": "4x2048",
+          "baseline_ms": 46.8481,
+          "submission_ms": 27.3701,
+          "speedup": 1.7117,
+          "reps": 9
+        }
+      ],
+      "timing_error": "1x16384: raised during timing: OutOfMemoryError: CUDA out of memory. Tried to allocate 128.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 75.06 MiB is free. Process 4023724 has 4.06 GiB memory in use. Process 4023721 has 3.59 GiB memory in use. Process 4023723 has 3.81 GiB memory in use. Including non-PyTorch memory, this process has 3.88 GiB memory in use. Of the allocated memory 3.16 GiB is allocated by PyTorch, and 84.06 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)"
+    }
+  },
+  "wall_seconds": 65.4
+}
