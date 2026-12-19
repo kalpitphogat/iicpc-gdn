@@ -19,3 +19,6 @@ for f in sorted(glob.glob("dist/submission/docs/*.pdf")):
 PY
 (cd dist && zip -qr submission.zip submission)
 find dist -type f | sort
+# Colab T4 test bundle: organizers' kit + our submission (incl. dev tools), for colab_t4.ipynb
+(rm -f dist/colab_bundle.zip && zip -qr dist/colab_bundle.zip kit submission -x '*/__pycache__/*' '*/.build/*' 'submission/score.json')
+ls -la dist/colab_bundle.zip
