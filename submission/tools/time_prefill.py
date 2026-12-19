@@ -1,7 +1,7 @@
 """Dev tool (not part of the submission): time the two gdn_prefill stages separately."""
 import sys, torch, triton
 sys.path.insert(0, ".")
-import solution as S
+import gdnk_kernels as S
 torch.manual_seed(0)
 dev = "cuda"
 for B, T in [(1, 4096), (4, 2048), (1, 16384)]:

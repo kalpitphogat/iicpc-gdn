@@ -1,0 +1,261 @@
+"""Qwen3.5-0.8B backbone: merged projections, fused Triton kernels and a CUDA-graph decode step.
+
+Prefill runs eagerly. Decode for one (batch, max_len) shape is recorded once as a CUDA graph over fixed buffers
+(token ids, conv/ssm states, KV cache, a device-side position counter) and replayed for every later step, so the
+~600 kernel launches of a decode step cost one graph launch. Attention reads the current length from the device
+counter, so the same graph serves every step. Rounding to bf16 happens at the same points as in the base model.
+"""
+import torch
+import torch.nn.functional as F
+import triton
+import triton.language as tl
+
+from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided,
+                          gdn_decode_strided, gdn_prefill_into)
+
+
+# ============================================================================ fused elementwise kernels
+@triton.jit
+def _add_rmsnorm_kernel(h_ptr, d_ptr, w_ptr, x_ptr, eps, HD: tl.constexpr, HAS_D: tl.constexpr):
+    """h <- bf16(h + d) (if HAS_D); x = bf16(h / rms(h) * w), w = 1 + norm weight (zero-centred RMSNorm)."""
+    row = tl.program_id(0).to(tl.int64)
+    c = tl.arange(0, HD)
+    h = tl.load(h_ptr + row * HD + c)
+    if HAS_D:
+        h = (h.to(tl.float32) + tl.load(d_ptr + row * HD + c).to(tl.float32)).to(tl.bfloat16)
+        tl.store(h_ptr + row * HD + c, h)
+    hf = h.to(tl.float32)
+    r = tl.rsqrt(tl.sum(hf * hf, axis=0) / HD + eps)
+    tl.store(x_ptr + row * HD + c, (hf * r * tl.load(w_ptr + c)).to(tl.bfloat16))
+
+
+def add_rmsnorm(h, d, w, eps):
+    x = torch.empty_like(h)
+    _add_rmsnorm_kernel[(h.shape[0],)](h, h if d is None else d, w, x, eps, HD=h.shape[1], HAS_D=d is not None,
+                                      num_warps=4)
+    return x
+
+
+@triton.jit
+def _silu_mul_kernel(gu_ptr, y_ptr, I: tl.constexpr, BI: tl.constexpr):
+    """gu = [gate | up] per row; y = bf16(bf16(silu(gate)) * up)."""
+    row = tl.program_id(0).to(tl.int64)
+    c = tl.program_id(1) * BI + tl.arange(0, BI)
+    g = tl.load(gu_ptr + row * 2 * I + c).to(tl.float32)
+    u = tl.load(gu_ptr + row * 2 * I + I + c).to(tl.float32)
+    s = (g * tl.sigmoid(g)).to(tl.bfloat16).to(tl.float32)
+    tl.store(y_ptr + row * I + c, (s * u).to(tl.bfloat16))
+
+
+def silu_mul(gu):
+    M, I2 = gu.shape
+    I = I2 // 2
+    y = torch.empty(M, I, device=gu.device, dtype=gu.dtype)
+    BI = 512
+    _silu_mul_kernel[(M, I // BI)](gu, y, I=I, BI=BI, num_warps=4)
+    return y
+
+
+# ============================================================================ full-attention layer kernels
+@triton.jit
+def _attn_prep_kernel(p_ptr, PS, qw_ptr, kw_ptr, invf_ptr, pos_ptr, q_ptr, kc_ptr, vc_ptr, ML, T, eps,
+                      NH: tl.constexpr, NKV: tl.constexpr, HD: tl.constexpr, RD: tl.constexpr):
+    """For token m (= b*T + t) and head j: zero-centred RMSNorm + partial RoPE of q (j < NH) or k (j >= NH); q goes
+    to q_ptr [M, NH, HD]; k and v go into the KV cache at position pos0 + t. p_ptr: rows [q+gate | k | v]."""
+    m = tl.program_id(0)
+    j = tl.program_id(1)
+    b = m // T
+    pos = tl.load(pos_ptr) + m % T
+    d = tl.arange(0, HD)
+    HALF: tl.constexpr = RD // 2
+    pd = tl.where(d < HALF, d + HALF, tl.where(d < RD, d - HALF, d))          # rotate_half partner
+    ang = pos.to(tl.float32) * tl.load(invf_ptr + d % HALF)
+    cs = tl.cos(ang).to(tl.bfloat16).to(tl.float32)
+    sn = tl.sin(ang).to(tl.bfloat16).to(tl.float32)
+    is_q = j < NH
+    kv = j - NH
+    row = p_ptr + m.to(tl.int64) * PS
+    off = tl.where(is_q, j * 2 * HD, NH * 2 * HD + kv * HD)
+    x = tl.load(row + off + d).to(tl.float32)
+    xp = tl.load(row + off + pd).to(tl.float32)
+    w = tl.where(is_q, tl.load(qw_ptr + d), tl.load(kw_ptr + d))
+    wp = tl.where(is_q, tl.load(qw_ptr + pd), tl.load(kw_ptr + pd))
+    r = tl.rsqrt(tl.sum(x * x, axis=0) / HD + eps)
+    xn = (x * r * w).to(tl.bfloat16).to(tl.float32)
+    xpn = (xp * r * wp).to(tl.bfloat16).to(tl.float32)
+    rot = tl.where(d < HALF, -xpn, xpn)
+    t1 = (xn * cs).to(tl.bfloat16).to(tl.float32)
+    t2 = (rot * sn).to(tl.bfloat16).to(tl.float32)
+    y = tl.where(d < RD, (t1 + t2).to(tl.bfloat16), xn.to(tl.bfloat16))
+    if is_q:
+        tl.store(q_ptr + (m.to(tl.int64) * NH + j) * HD + d, y)
+    else:
+        cb = ((b.to(tl.int64) * NKV + kv) * ML + pos) * HD
+        tl.store(kc_ptr + cb + d, y)
+        tl.store(vc_ptr + cb + d, tl.load(row + NH * 2 * HD + NKV * HD + kv * HD + d))
+
+
+@triton.jit
+def _attn_decode_kernel(q_ptr, kc_ptr, vc_ptr, p_ptr, PS, pos_ptr, o_ptr, ML, scale,
+                        NH: tl.constexpr, NKV: tl.constexpr, HD: tl.constexpr, BN: tl.constexpr):
+    """One query token per sequence over the cached keys 0..pos (online softmax), times sigmoid(gate)."""
+    b = tl.program_id(0)
+    h = tl.program_id(1)
+    kv = h // (NH // NKV)
+    L = tl.load(pos_ptr) + 1
+    d = tl.arange(0, HD)
+    q = tl.load(q_ptr + (b * NH + h) * HD + d).to(tl.float32) * scale
+    base = (b.to(tl.int64) * NKV + kv) * ML * HD
+    m_i = tl.full([], float("-inf"), tl.float32)
+    l_i = tl.full([], 0.0, tl.float32)
+    acc = tl.zeros([HD], dtype=tl.float32)
+    for s in range(0, L, BN):
+        n = s + tl.arange(0, BN)
+        mk = n < L
+        k = tl.load(kc_ptr + base + n[:, None] * HD + d[None, :], mask=mk[:, None], other=0.0).to(tl.float32)
+        sc = tl.where(mk, tl.sum(k * q[None, :], axis=1), float("-inf"))
+        m_new = tl.maximum(m_i, tl.max(sc, axis=0))
+        p = tl.exp(sc - m_new)
+        alpha = tl.exp(m_i - m_new)
+        v = tl.load(vc_ptr + base + n[:, None] * HD + d[None, :], mask=mk[:, None], other=0.0).to(tl.float32)
+        acc = acc * alpha + tl.sum(p[:, None] * v, axis=0)
+        l_i = l_i * alpha + tl.sum(p, axis=0)
+        m_i = m_new
+    out = (acc / l_i).to(tl.bfloat16).to(tl.float32)
+    gate = tl.load(p_ptr + b.to(tl.int64) * PS + h * 2 * HD + HD + d).to(tl.float32)
+    sg = tl.sigmoid(gate).to(tl.bfloat16).to(tl.float32)
+    tl.store(o_ptr + (b * NH + h) * HD + d, (out * sg).to(tl.bfloat16))
+
+
+# ============================================================================ the backbone
+class _State:
+    """Everything one batch shape needs, at fixed addresses (so a captured decode graph stays valid)."""
+
+    def __init__(self, bb, B, ML):
+        d, dev = bb.d, bb.device
+        self.B, self.ML = B, ML
+        self.conv = {i: torch.zeros(B, d.conv_dim, d.conv_k, device=dev, dtype=torch.bfloat16) for i in d.gdn_layers}
+        self.ssm = {i: torch.zeros(B, H, D, D, device=dev, dtype=torch.float32) for i in d.gdn_layers}
+        self.kc = {i: torch.zeros(B, d.n_kv_heads, ML, d.head_dim, device=dev, dtype=torch.bfloat16) for i in d.attn_layers}
+        self.vc = {i: torch.zeros_like(self.kc[i]) for i in d.attn_layers}
+        self.pos = torch.zeros(1, device=dev, dtype=torch.int32)       # position of the next token
+        self.ids = torch.zeros(B, device=dev, dtype=torch.int64)
+        self.graph = None
+        self.out = None
+
+
+class Backbone:
+    def __init__(self, weights, dims):
+        W, d = weights, dims
+        self.d = d
+        self.device = W["embed_tokens.weight"].device
+        f1 = lambda t: (1.0 + t.float()).contiguous()                  # zero-centred norm weight
+        self.embed = W["embed_tokens.weight"]
+        self.final_w = f1(W["norm.weight"])
+        self.layers = []
+        for i, t in enumerate(d.layer_types):
+            p = f"layers.{i}."
+            L = dict(gdn=t == "linear_attention", in_w=f1(W[p + "input_layernorm.weight"]),
+                     post_w=f1(W[p + "post_attention_layernorm.weight"]),
+                     gu=torch.cat([W[p + "mlp.gate_proj.weight"], W[p + "mlp.up_proj.weight"]]).contiguous(),
+                     down=W[p + "mlp.down_proj.weight"])
+            if L["gdn"]:
+                q = p + "linear_attn."
+                L.update(proj=torch.cat([W[q + "in_proj_qkv.weight"], W[q + "in_proj_z.weight"],
+                                         W[q + "in_proj_b.weight"], W[q + "in_proj_a.weight"]]).contiguous(),
+                         out=W[q + "out_proj.weight"], conv_w=W[q + "conv1d.weight"].squeeze(1).contiguous(),
+                         A_log=W[q + "A_log"].float().contiguous(), dt_bias=W[q + "dt_bias"].float().contiguous(),
+                         norm_w=W[q + "norm.weight"].float().contiguous())
+            else:
+                q = p + "self_attn."
+                L.update(proj=torch.cat([W[q + "q_proj.weight"], W[q + "k_proj.weight"], W[q + "v_proj.weight"]]).contiguous(),
+                         o=W[q + "o_proj.weight"], qn=f1(W[q + "q_norm.weight"]), kn=f1(W[q + "k_norm.weight"]))
+            self.layers.append(L)
+        rd = d.rotary_dim
+        self.inv_freq = 1.0 / (d.rope_theta ** (torch.arange(0, rd, 2, dtype=torch.float, device=self.device) / rd))
+        C = d.conv_dim
+        self.z_off, self.b_off, self.a_off = C, C + H * D, C + H * D + H
+        self.st = None
+
+    # ------------------------------------------------------------------ mixers
+    def _gdn(self, i, L, x, st, B, T):
+        PS = L["proj"].shape[0]
+        proj = F.linear(x, L["proj"])                                   # [B*T, C + 2048 + 16 + 16]
+        a, b = proj[:, self.a_off:], proj[:, self.b_off:]
+        if T == 0:                                                      # decode
+            y = conv1d_decode_strided(proj, PS, B, st.conv[i], L["conv_w"])
+            o = gdn_decode_strided(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i])
+            M = B
+        else:
+            y = conv1d_prefill_into(proj, PS, B, T, L["conv_w"], st.conv[i])
+            o = gdn_prefill_into(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i])
+            M = B * T
+        yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
+        return F.linear(yn.view(M, H * D), L["out"])
+
+    def _attn(self, i, L, x, st, B, T):
+        d = self.d
+        NH, NKV, HD = d.n_heads, d.n_kv_heads, d.head_dim
+        PS = L["proj"].shape[0]
+        proj = F.linear(x, L["proj"])                                   # [M, NH*2*HD + 2*NKV*HD]
+        M = proj.shape[0]
+        q = torch.empty(M, NH, HD, device=x.device, dtype=x.dtype)
+        _attn_prep_kernel[(M, NH + NKV)](proj, PS, L["qn"], L["kn"], self.inv_freq, st.pos, q, st.kc[i], st.vc[i],
+                                         st.ML, max(T, 1), d.eps, NH=NH, NKV=NKV, HD=HD, RD=d.rotary_dim, num_warps=4)
+        if T == 0:
+            o = torch.empty(B, NH * HD, device=x.device, dtype=x.dtype)
+            _attn_decode_kernel[(B, NH)](q, st.kc[i], st.vc[i], proj, PS, st.pos, o, st.ML, HD ** -0.5,
+                                         NH=NH, NKV=NKV, HD=HD, BN=32, num_warps=4)
+        else:
+            qh = q.view(B, T, NH, HD).transpose(1, 2)
+            K, V = st.kc[i][:, :, :T], st.vc[i][:, :, :T]
+            out = F.scaled_dot_product_attention(qh, K, V, is_causal=True, enable_gqa=True, scale=HD ** -0.5)
+            gate = proj[:, :NH * 2 * HD].unflatten(1, (NH, 2 * HD))[:, :, HD:]
+            o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).view(M, NH * HD)
+        return F.linear(o, L["o"])
+
+    def _layers(self, h, st, B, T):
+        eps = self.d.eps
+        n = len(self.layers)
+        x = add_rmsnorm(h, None, self.layers[0]["in_w"], eps)
+        for i, L in enumerate(self.layers):
+            y = self._gdn(i, L, x, st, B, T) if L["gdn"] else self._attn(i, L, x, st, B, T)
+            x = add_rmsnorm(h, y, L["post_w"], eps)
+            y = F.linear(silu_mul(F.linear(x, L["gu"])), L["down"])
+            x = add_rmsnorm(h, y, self.layers[i + 1]["in_w"] if i + 1 < n else self.final_w, eps)
+        return x
+
+    def _decode_step(self, st):
+        h = F.embedding(st.ids, self.embed)
+        x = self._layers(h, st, st.B, 0)
+        logits = F.linear(x, self.embed)
+        st.pos.add_(1)
+        return logits
+
+    # ------------------------------------------------------------------ interface
+    @torch.no_grad()
+    def prefill(self, input_ids, max_len):
+        B, T = input_ids.shape
+        if self.st is None or (self.st.B, self.st.ML) != (B, max_len):
+            self.st = None                                              # free the previous shape first
+            self.st = _State(self, B, max_len)
+        st = self.st
+        st.pos.zero_()
+        h = F.embedding(input_ids.reshape(-1), self.embed)
+        x = self._layers(h, st, B, T)
+        st.pos.fill_(T)
+        return F.linear(x.view(B, T, -1)[:, -1], self.embed)
+
+    @torch.no_grad()
+    def decode(self, input_ids):
+        st = self.st
+        st.ids.copy_(input_ids)
+        if st.graph is None:
+            out = self._decode_step(st)                                 # eager (also compiles the kernels)
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g):                                   # records only; nothing runs here
+                st.out = self._decode_step(st)
+            st.graph = g
+            return out
+        st.graph.replay()
+        return st.out.clone()
