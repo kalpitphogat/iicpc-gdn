@@ -1,0 +1,874 @@
+{
+  "submission": "/dev/shm/.k.y7YLvQdtgz/sub",
+  "kernels_provided": [
+    "conv1d_prefill",
+    "conv1d_decode",
+    "gdn_prefill",
+    "gdn_decode",
+    "gated_rmsnorm"
+  ],
+  "own_backbone": true,
+  "gpu": "NVIDIA GeForce RTX 4060 Ti",
+  "kernels": {
+    "conv1d_prefill": {
+      "provided": true,
+      "passed": false,
+      "speedup": 0.0,
+      "correctness": [
+        {
+          "case": "shape 1x1",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 2x3",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 3x37",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 2x1000",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 1x4096",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 4x2048",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 1x16384",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "real activations #0",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "real activations #1",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        },
+        {
+          "case": "real activations #2",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')",
+              "trace": "compile(key, signature, device, constexprs, options, attrs, warmup)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 849, in _do_compile\n    kernel = self.compile(src, target=target, options=options.__dict__)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 304, in compile\n    module = src.make_ir(target, options, codegen_fns, module_map, context)\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 80, in make_ir\n    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,\n                       module_map=module_map)\ntriton.compiler.errors.CompilationError: at 18:4:\n    c = pid_c * BC + tl.arange(0, BC)\n    xb = x_ptr + b * T * CC\n    acc = tl.zeros((BT, BC), dtype=tl.float32)\n    for j in tl.static_range(KK):\n        tt = t - (KK - 1) + j\n        m = (tt[:, None] >= 0) & (tt[:, None] < T)\n        xv = tl.load(xb + tt[:, None] * CC + c[None, :], mask=m, other=0.0).to(tl.float32)\n        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)\n        acc += xv * wv[None, :]\n    y = acc * tl.sigmoid(acc)\n    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)\n    if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy\n    ^\nAssertionError('initial value for `j` is of type constexpr[3], but the then block redefines it as int32[constexpr[4]]')\n"
+            }
+          ]
+        }
+      ],
+      "timing": []
+    },
+    "conv1d_decode": {
+      "provided": true,
+      "passed": true,
+      "speedup": 4.5247894807536495,
+      "correctness": [
+        {
+          "case": "shape 3",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "shape 7",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 5.386533026886621e-05,
+              "max_rel": 0.0009689922480620155
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "shape 1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "shape 32",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.3739189795407011e-05,
+              "max_rel": 0.00035714285714285714
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "shape 256",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.1110151917606335e-05,
+              "max_rel": 0.0005341880341880342
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #0",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #2",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #3",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.9266542302139574e-05,
+              "max_rel": 4.944620253164557e-05
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #4",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #5",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        }
+      ],
+      "timing": [
+        {
+          "shape": "1",
+          "baseline_ms": 0.0184,
+          "submission_ms": 0.0041,
+          "speedup": 4.5,
+          "reps": 151
+        },
+        {
+          "shape": "32",
+          "baseline_ms": 0.0767,
+          "submission_ms": 0.0184,
+          "speedup": 4.1632,
+          "reps": 144
+        },
+        {
+          "shape": "256",
+          "baseline_ms": 0.6431,
+          "submission_ms": 0.13,
+          "speedup": 4.9449,
+          "reps": 107
+        }
+      ]
+    },
+    "gdn_prefill": {
+      "provided": true,
+      "passed": false,
+      "speedup": 0.0,
+      "correctness": [
+        {
+          "case": "shape 1x1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0026723463705976133,
+              "max_rel": 0.0041841004184100415
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0007619889581350815,
+              "max_rel": 0.0009297440744991589
+            }
+          ]
+        },
+        {
+          "case": "shape 2x37",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0021256498270636115,
+              "max_rel": 0.005128205128205128
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0010742370254415877,
+              "max_rel": 0.0012373331546441909
+            }
+          ]
+        },
+        {
+          "case": "shape 1x64",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0019478603187022773,
+              "max_rel": 0.005076142131979695
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0011128994569867033,
+              "max_rel": 0.0013114731431455307
+            }
+          ]
+        },
+        {
+          "case": "shape 3x1000",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.",
+              "trace": "d, o, S, T, NC,\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                      HH=H, DD=D, BT=CHUNK, BV=BV, PREC=PREFILL_PREC, num_warps=4, num_stages=2)\n                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 370, in <lambda>\n    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)\n                                   ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 743, in run\n    launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 482, in launch_metadata\n    self._init_handles()\n    ~~~~~~~~~~~~~~~~~~^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 456, in _init_handles\n    raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 448, in raise_\n    raise err\ntriton.runtime.errors.OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 1x4096",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.",
+              "trace": "d, o, S, T, NC,\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                      HH=H, DD=D, BT=CHUNK, BV=BV, PREC=PREFILL_PREC, num_warps=4, num_stages=2)\n                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 370, in <lambda>\n    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)\n                                   ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 743, in run\n    launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 482, in launch_metadata\n    self._init_handles()\n    ~~~~~~~~~~~~~~~~~~^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 456, in _init_handles\n    raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 448, in raise_\n    raise err\ntriton.runtime.errors.OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 4x2048",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.",
+              "trace": "d, o, S, T, NC,\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                      HH=H, DD=D, BT=CHUNK, BV=BV, PREC=PREFILL_PREC, num_warps=4, num_stages=2)\n                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 370, in <lambda>\n    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)\n                                   ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 743, in run\n    launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 482, in launch_metadata\n    self._init_handles()\n    ~~~~~~~~~~~~~~~~~~^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 456, in _init_handles\n    raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 448, in raise_\n    raise err\ntriton.runtime.errors.OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.\n"
+            }
+          ]
+        },
+        {
+          "case": "shape 1x16384",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.",
+              "trace": "d, o, S, T, NC,\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                      HH=H, DD=D, BT=CHUNK, BV=BV, PREC=PREFILL_PREC, num_warps=4, num_stages=2)\n                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 370, in <lambda>\n    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)\n                                   ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 743, in run\n    launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 482, in launch_metadata\n    self._init_handles()\n    ~~~~~~~~~~~~~~~~~~^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 456, in _init_handles\n    raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 448, in raise_\n    raise err\ntriton.runtime.errors.OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.\n"
+            }
+          ]
+        },
+        {
+          "case": "real activations #0",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.",
+              "trace": "d, o, S, T, NC,\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                      HH=H, DD=D, BT=CHUNK, BV=BV, PREC=PREFILL_PREC, num_warps=4, num_stages=2)\n                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 370, in <lambda>\n    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)\n                                   ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 743, in run\n    launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 482, in launch_metadata\n    self._init_handles()\n    ~~~~~~~~~~~~~~~~~~^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 456, in _init_handles\n    raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 448, in raise_\n    raise err\ntriton.runtime.errors.OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.\n"
+            }
+          ]
+        },
+        {
+          "case": "real activations #1",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.",
+              "trace": "d, o, S, T, NC,\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                      HH=H, DD=D, BT=CHUNK, BV=BV, PREC=PREFILL_PREC, num_warps=4, num_stages=2)\n                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 370, in <lambda>\n    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)\n                                   ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 743, in run\n    launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 482, in launch_metadata\n    self._init_handles()\n    ~~~~~~~~~~~~~~~~~~^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 456, in _init_handles\n    raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 448, in raise_\n    raise err\ntriton.runtime.errors.OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.\n"
+            }
+          ]
+        },
+        {
+          "case": "real activations #2",
+          "ok": false,
+          "metrics": [
+            {
+              "error": "raised OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.",
+              "trace": "d, o, S, T, NC,\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                      HH=H, DD=D, BT=CHUNK, BV=BV, PREC=PREFILL_PREC, num_warps=4, num_stages=2)\n                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 370, in <lambda>\n    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)\n                                   ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/runtime/jit.py\", line 743, in run\n    launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 482, in launch_metadata\n    self._init_handles()\n    ~~~~~~~~~~~~~~~~~~^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 456, in _init_handles\n    raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user7/miniconda3/lib/python3.13/site-packages/triton/compiler/compiler.py\", line 448, in raise_\n    raise err\ntriton.runtime.errors.OutOfResources: out of resource: shared memory, Required: 139264, Hardware limit: 101376. Reducing block sizes or `num_stages` may help.\n"
+            }
+          ]
+        }
+      ],
+      "timing": []
+    },
+    "gdn_decode": {
+      "provided": true,
+      "passed": true,
+      "speedup": 7.548649903190373,
+      "correctness": [
+        {
+          "case": "shape 3",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 3.223166094331909e-08,
+              "max_rel": 2.6769805372807016e-07
+            },
+            {
+              "index": 1,
+              "rel_l2": 5.652968125162313e-08,
+              "max_rel": 1.3823831123655368e-07
+            }
+          ]
+        },
+        {
+          "case": "shape 7",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 7.400674385320743e-07,
+              "max_rel": 6.877200704225352e-06
+            },
+            {
+              "index": 1,
+              "rel_l2": 7.296401094873401e-08,
+              "max_rel": 1.1965649014808288e-07
+            }
+          ]
+        },
+        {
+          "case": "shape 1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 4.850102734671875e-08,
+              "max_rel": 8.175834734330747e-08
+            }
+          ]
+        },
+        {
+          "case": "shape 32",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.1618415775112718e-05,
+              "max_rel": 0.00021551724137931034
+            },
+            {
+              "index": 1,
+              "rel_l2": 5.851073228525885e-08,
+              "max_rel": 2.0990089948832458e-07
+            }
+          ]
+        },
+        {
+          "case": "shape 256",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 3.8508106116835836e-05,
+              "max_rel": 0.001336898395721925
+            },
+            {
+              "index": 1,
+              "rel_l2": 5.920875897982841e-08,
+              "max_rel": 1.479568198871326e-07
+            }
+          ]
+        },
+        {
+          "case": "real activations #0",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.605697889611995e-08,
+              "max_rel": 3.390842013888889e-08
+            },
+            {
+              "index": 1,
+              "rel_l2": 3.309730162216537e-08,
+              "max_rel": 2.7576594266340705e-08
+            }
+          ]
+        },
+        {
+          "case": "real activations #1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 5.145391898156476e-09,
+              "max_rel": 1.4901161193847656e-08
+            },
+            {
+              "index": 1,
+              "rel_l2": 1.0869018151080156e-07,
+              "max_rel": 3.024623459584477e-07
+            }
+          ]
+        },
+        {
+          "case": "real activations #2",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 6.607445454546657e-08,
+              "max_rel": 1.7846536915204677e-07
+            },
+            {
+              "index": 1,
+              "rel_l2": 6.998738189350574e-08,
+              "max_rel": 1.2188501513933772e-07
+            }
+          ]
+        },
+        {
+          "case": "real activations #3",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 2.4503718715946947e-08,
+              "max_rel": 5.483537214902675e-08
+            }
+          ]
+        },
+        {
+          "case": "real activations #4",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.378225253827745e-07,
+              "max_rel": 3.7910034937888196e-07
+            },
+            {
+              "index": 1,
+              "rel_l2": 4.5625499724911135e-08,
+              "max_rel": 2.6778135117114173e-08
+            }
+          ]
+        },
+        {
+          "case": "real activations #5",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            },
+            {
+              "index": 1,
+              "rel_l2": 4.8767442420402256e-08,
+              "max_rel": 6.109268793225749e-08
+            }
+          ]
+        }
+      ],
+      "timing": [
+        {
+          "shape": "1",
+          "baseline_ms": 0.0645,
+          "submission_ms": 0.0123,
+          "speedup": 5.25,
+          "reps": 137
+        },
+        {
+          "shape": "32",
+          "baseline_ms": 5.7401,
+          "submission_ms": 0.2714,
+          "speedup": 21.1531,
+          "reps": 33
+        },
+        {
+          "shape": "256",
+          "baseline_ms": 17.7732,
+          "submission_ms": 4.5887,
+          "speedup": 3.8732,
+          "reps": 18
+        }
+      ]
+    },
+    "gated_rmsnorm": {
+      "provided": true,
+      "passed": true,
+      "speedup": 9.510619765881804,
+      "correctness": [
+        {
+          "case": "shape 1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "shape 7",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "shape 1000",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "shape 16",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "shape 4096",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 3.1922443532054554e-06,
+              "max_rel": 0.00012254901960784314
+            }
+          ]
+        },
+        {
+          "case": "shape 65536",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.4443094174143627e-05,
+              "max_rel": 0.0013157894736842105
+            }
+          ]
+        },
+        {
+          "case": "shape 262144",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.419920123286595e-05,
+              "max_rel": 0.0010638297872340426
+            }
+          ]
+        },
+        {
+          "case": "real activations #0",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 4.228516838275648e-06,
+              "max_rel": 9.585889570552147e-05
+            }
+          ]
+        },
+        {
+          "case": "real activations #1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 7.572028371813974e-06,
+              "max_rel": 0.00016622340425531914
+            }
+          ]
+        },
+        {
+          "case": "real activations #2",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 1.8132577847919988e-05,
+              "max_rel": 0.0002920560747663551
+            }
+          ]
+        },
+        {
+          "case": "real activations #3",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #4",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #5",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #6",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #7",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        },
+        {
+          "case": "real activations #8",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0,
+              "max_rel": 0.0
+            }
+          ]
+        }
+      ],
+      "timing": [
+        {
+          "shape": "16",
+          "baseline_ms": 0.0215,
+          "submission_ms": 0.0034,
+          "speedup": 6.2512,
+          "reps": 144
+        },
+        {
+          "shape": "4096",
+          "baseline_ms": 0.074,
+          "submission_ms": 0.0152,
+          "speedup": 4.8716,
+          "reps": 72
+        },
+        {
+          "shape": "65536",
+          "baseline_ms": 3.7642,
+          "submission_ms": 0.2079,
+          "speedup": 18.1084,
+          "reps": 45
+        },
+        {
+          "shape": "262144",
+          "baseline_ms": 12.0074,
+          "submission_ms": 0.8093,
+          "speedup": 14.8363,
+          "reps": 22
+        }
+      ]
+    }
+  },
+  "wall_seconds": 60.5
+}

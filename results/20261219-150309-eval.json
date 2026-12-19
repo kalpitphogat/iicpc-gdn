@@ -1,0 +1,205 @@
+{
+  "submission": "/dev/shm/.k.s0JohvxOxO/sub",
+  "kernels_provided": [
+    "conv1d_prefill",
+    "conv1d_decode",
+    "gdn_prefill",
+    "gdn_decode",
+    "gated_rmsnorm"
+  ],
+  "own_backbone": true,
+  "gpu": "NVIDIA GeForce RTX 4060 Ti",
+  "kernels": {
+    "gdn_prefill": {
+      "provided": true,
+      "passed": true,
+      "speedup": 1.4110434780357923,
+      "correctness": [
+        {
+          "case": "shape 1x1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0026723463705976133,
+              "max_rel": 0.0041841004184100415
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0007619889581350815,
+              "max_rel": 0.0009297440744991589
+            }
+          ]
+        },
+        {
+          "case": "shape 2x37",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0021256407348356943,
+              "max_rel": 0.005128205128205128
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0010742142762161532,
+              "max_rel": 0.0012373331546441909
+            }
+          ]
+        },
+        {
+          "case": "shape 1x64",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.00194820317898781,
+              "max_rel": 0.005076142131979695
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0011129302341015598,
+              "max_rel": 0.0013114731431455307
+            }
+          ]
+        },
+        {
+          "case": "shape 3x1000",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.002227386526693114,
+              "max_rel": 0.003787878787878788
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.001188162274411851,
+              "max_rel": 0.0013424435944155942
+            }
+          ]
+        },
+        {
+          "case": "shape 1x4096",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0022515327847089845,
+              "max_rel": 0.0037313432835820895
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.001214797864334363,
+              "max_rel": 0.0013979614964361707
+            }
+          ]
+        },
+        {
+          "case": "shape 4x2048",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.002233756748473386,
+              "max_rel": 0.00684931506849315
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.001191956803984432,
+              "max_rel": 0.0014535183560843545
+            }
+          ]
+        },
+        {
+          "case": "shape 1x16384",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0022290740139497872,
+              "max_rel": 0.007142857142857143
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0011744860599861382,
+              "max_rel": 0.0011754596793169519
+            }
+          ]
+        },
+        {
+          "case": "real activations #0",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.001525419436728466,
+              "max_rel": 0.005952380952380952
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0006647111999602073,
+              "max_rel": 0.0007033139160580792
+            }
+          ]
+        },
+        {
+          "case": "real activations #1",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.0018790532032851711,
+              "max_rel": 0.005208333333333333
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0007148008410204562,
+              "max_rel": 0.0007997462323486532
+            }
+          ]
+        },
+        {
+          "case": "real activations #2",
+          "ok": true,
+          "metrics": [
+            {
+              "index": 0,
+              "rel_l2": 0.002554114159209003,
+              "max_rel": 0.013215859030837005
+            },
+            {
+              "index": 1,
+              "rel_l2": 0.0014778158368098672,
+              "max_rel": 0.0022835578882337143
+            }
+          ]
+        }
+      ],
+      "timing": [
+        {
+          "shape": "1x4096",
+          "baseline_ms": 24.1874,
+          "submission_ms": 15.8531,
+          "speedup": 1.5257,
+          "reps": 8
+        },
+        {
+          "shape": "4x2048",
+          "baseline_ms": 26.7003,
+          "submission_ms": 18.1696,
+          "speedup": 1.4695,
+          "reps": 6
+        },
+        {
+          "shape": "1x16384",
+          "baseline_ms": 75.844,
+          "submission_ms": 60.5269,
+          "speedup": 1.2531,
+          "reps": 5
+        }
+      ]
+    }
+  },
+  "wall_seconds": 18.9
+}
