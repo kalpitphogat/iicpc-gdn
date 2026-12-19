@@ -169,7 +169,8 @@ def gdn_decode(qkv, a, b, A_log, dt_bias, state):
 @triton.jit
 def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
                     w_ptr, u_ptr, qd_ptr, kd_ptr, at_ptr, cd_ptr, l_ptr, f_ptr, uw_ptr, T, NC, AS,
-                    HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, SB: tl.constexpr, PREC: tl.constexpr):
+                    HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, SB: tl.constexpr, PREC: tl.constexpr,
+                    SCR: tl.constexpr):
     # The 128-wide head dimension is handled as two 64-wide halves so every dot operand is at most 64 x 64.
     ic = tl.program_id(0)
     bh = tl.program_id(1)
@@ -246,12 +247,19 @@ def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
         for j in tl.static_range(i):
             cols = j * SB + s
             Lij = tl.load(l_ptr + lb + rows[:, None] * BT + cols[None, :])
-            rv -= tl.dot(Lij, tl.load(uw_ptr + cb2 + cols[:, None] * DD + df[None, :]), input_precision=PREC)
-            rk -= tl.dot(Lij, tl.load(uw_ptr + cb2 + BT * DD + cols[:, None] * DD + df[None, :]), input_precision=PREC)
+            if SCR:
+                uj = tl.load(uw_ptr + cb2 + cols[:, None] * DD + df[None, :])
+                wj = tl.load(uw_ptr + cb2 + BT * DD + cols[:, None] * DD + df[None, :])
+            else:
+                uj = tl.load(u_ptr + cb + cols[:, None] * DD + df[None, :]).to(tl.float32)
+                wj = tl.load(w_ptr + cb + cols[:, None] * DD + df[None, :]).to(tl.float32)
+            rv -= tl.dot(Lij, uj, input_precision=PREC)
+            rk -= tl.dot(Lij, wj, input_precision=PREC)
         xu = tl.dot(X, rv, input_precision=PREC)
         xw = tl.dot(X, rk, input_precision=PREC)
-        tl.store(uw_ptr + cb2 + rows[:, None] * DD + df[None, :], xu)               # fp32 copies for later blocks
-        tl.store(uw_ptr + cb2 + BT * DD + rows[:, None] * DD + df[None, :], xw)
+        if SCR:                                         # fp32 copies for later blocks when u, w are stored in bf16
+            tl.store(uw_ptr + cb2 + rows[:, None] * DD + df[None, :], xu)
+            tl.store(uw_ptr + cb2 + BT * DD + rows[:, None] * DD + df[None, :], xw)
         tl.store(u_ptr + cb + rows[:, None] * DD + df[None, :], xu.to(u_ptr.dtype.element_ty))
         tl.store(w_ptr + cb + rows[:, None] * DD + df[None, :], xw.to(w_ptr.dtype.element_ty))
         tl.debug_barrier()
@@ -308,24 +316,26 @@ INTER_DTYPE = torch.bfloat16  # w, u/vn, qd, kd, attn
 BV_STATE, BV_OUT = 16, 64
 
 
-def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, inter_dtype=None, h_dtype=None):
+def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, wu_dtype=None, h_dtype=None, qk_dtype=None):
     """qkv [B,T,C] contiguous; a, b: B*T rows of stride ab_stride; writes the final state into S. Returns o."""
     B, T, _ = qkv.shape
     NC = triton.cdiv(T, CHUNK)
     dev = qkv.device
     f32 = dict(device=dev, dtype=torch.float32)
-    it = dict(device=dev, dtype=inter_dtype or INTER_DTYPE)
-    w = torch.empty(B * H, NC, CHUNK, D, **it)
+    wu_dtype = wu_dtype or INTER_DTYPE
+    qk = dict(device=dev, dtype=qk_dtype or INTER_DTYPE)
+    w = torch.empty(B * H, NC, CHUNK, D, device=dev, dtype=wu_dtype)
     u = torch.empty_like(w)
-    qd = torch.empty_like(w)
-    kd = torch.empty_like(w)
-    at = torch.empty(B * H, NC, CHUNK, CHUNK, **it)
-    uw = torch.empty(B * H, NC, 2, CHUNK, D, **f32)            # scratch: fp32 u, w for the block solve
+    qd = torch.empty(B * H, NC, CHUNK, D, **qk)
+    kd = torch.empty_like(qd)
+    at = torch.empty(B * H, NC, CHUNK, CHUNK, **qk)
+    scr = wu_dtype != torch.float32
+    uw = torch.empty(B * H, NC, 2, CHUNK, D, **f32) if scr else w   # scratch: fp32 u, w for the block solve
     cd = torch.empty(B * H, NC, **f32)
     lsc = torch.empty(B * H, NC, CHUNK, CHUNK, **f32)          # scratch: L per chunk
     fsc = torch.empty(B * H, NC, 2, CHUNK, **f32)              # scratch: beta and beta e^gc per chunk
     _gdn_chunk_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, w, u, qd, kd, at, cd, lsc, fsc, uw, T, NC, ab_stride,
-                                 HH=H, DD=D, BT=CHUNK, SB=16, PREC=PREFILL_PREC, num_warps=4, num_stages=1)
+                                 HH=H, DD=D, BT=CHUNK, SB=16, PREC=PREFILL_PREC, SCR=scr, num_warps=4, num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
     hst = torch.empty(B * H, NC, D, D, device=dev, dtype=h_dtype or H_DTYPE)
     _gdn_chunk_state[(D // BV_STATE, B * H)](w, u, kd, cd, hst, S, NC, DD=D, BT=CHUNK, BV=BV_STATE,
