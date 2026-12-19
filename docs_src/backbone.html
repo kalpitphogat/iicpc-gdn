@@ -1,0 +1,46 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><style>body{font-size:9.1pt;line-height:1.32} h2{margin:7px 0 2px 0} li{margin:0}</style><title>backbone</title></head><body>
+<h1>Backbone: fused Qwen3.5-0.8B with a CUDA-graph decode step</h1>
+<div class="sub">IICPC Winter AI Hackathon 2026, GPU track (Gated DeltaNet Kernel Challenge) &middot; Kalpit</div>
+
+<h2>What it computes</h2>
+<p>The full Qwen3.5-0.8B text model from the given bf16 weights: 18 Gated DeltaNet layers, 6 gated full-attention layers, MLPs and the tied LM head. No layer or token is skipped, and no weight is approximated. It supports batch sizes 1&ndash;64, prompts of 1&ndash;4096 tokens and up to 256 decode steps.</p>
+
+<h2>Weight re-layout (at init, not timed)</h2>
+<ul>
+<li>Projections that read the same input are concatenated into a single GEMM each: GDN <code>qkv|z|b|a</code> (1024&rarr;8224), MLP <code>gate|up</code> (1024&rarr;7168) and attention <code>q|k|v</code> (1024&rarr;5120). That is 3 GEMMs per layer instead of 6&ndash;7.</li>
+<li>The zero-centred norm weights are precomputed as <code>1 + w</code> in fp32.</li>
+</ul>
+
+<h2>Kernels and fusion</h2>
+<ul>
+<li><b>Residual add + RMSNorm:</b> one Triton kernel per norm. It writes <code>h = bf16(h + &Delta;)</code> in place and the normalized output, and chains each layer's output into the next layer's input norm.</li>
+<li><b>silu(gate) &middot; up:</b> one kernel reading the concatenated GEMM output.</li>
+<li><b>GDN layers:</b> our five slot kernels, in strided variants that read q, k, v, z, a and b <b>directly from the fused projection output</b> (no slicing copies). In the backbone, prefill keeps u and w in fp32; the other intermediates are bf16.</li>
+<li><b>Attention prep:</b> one kernel per (token, head) that applies the q/k RMSNorm and the partial RoPE (64 of 256 dims, cos/sin computed in-kernel) and writes k and v into the KV cache.</li>
+<li><b>Decode attention (split-K):</b> each program takes one KV head &times; a 64-key slice and computes all 4 grouped query heads with one tensor-core dot (online softmax). A merge kernel combines the slices and applies <code>&sigma;(gate)</code>. The sequence length is read from a device counter.</li>
+<li><b>Prefill attention:</b> PyTorch SDPA (flash) with grouped-query attention, as in the base model. GEMMs use cuBLAS (<code>F.linear</code>).</li>
+</ul>
+
+<h2>Decode as one CUDA graph</h2>
+<p>For each (batch, max_len), all state lives in fixed buffers: conv and SSM states, the KV cache, the token ids and a device-side position counter. The first decode step runs eagerly, which also compiles the kernels, and is recorded as one CUDA graph of the whole step (about 600 kernels). Every later step is a single <code>graph.replay()</code>, and the counter is incremented inside the graph. Logits are returned as a copy. A new prefill of the same shape reuses the graph; a new shape frees the old state first.</p>
+
+<h2>Memory and precision</h2>
+<ul>
+<li>Large prefills run in groups of at most 16,384 tokens. Each sequence's state is independent, so the results are the same, and peak memory stays bounded at 64 &times; 4096.</li>
+<li>Values are rounded to bf16 at the same points as in the base model (norm outputs, residuals, RoPE terms, silu&middot;up, attention output and gate). On the development set, top-1 agreement is <b>98.9%</b> (limit 98%) and the mean KL is <b>7.8e-4</b> (limit 1e-2).</li>
+</ul>
+
+<h2>Measured end-to-end speedups (RTX 4060 Ti, organizers' evaluate.py)</h2>
+<table><tr><th>scenario</th><th>baseline ms</th><th>ours ms</th><th>speedup</th></tr>
+<tr><td>prefill B=1, T=4096</td><td>606.4</td><td>163.3</td><td>3.71x</td></tr>
+<tr><td>prefill B=8, T=512</td><td>589.1</td><td>154.6</td><td>3.81x</td></tr>
+<tr><td>decode B=1, ctx 512 (per step)</td><td>11.92</td><td>6.05</td><td>1.97x</td></tr>
+<tr><td>decode B=32, ctx 256 (per step)</td><td>31.41</td><td>11.34</td><td>2.77x</td></tr>
+<tr><td><b>geometric mean</b></td><td></td><td></td><td><b>2.96x</b></td></tr></table>
+
+<h2>What limits it now</h2>
+<p>In prefill, about 55% of the time is cuBLAS GEMMs running at 44&ndash;46 TFLOPS, the bf16 peak of this card. Decode reads all 1.6 GB of weights every step, at about 290 GB/s inside the graph, which is the memory-bandwidth floor. At B = 32, decode also moves 1.2 GB of fp32 recurrent state per step.</p>
+
+<h2>Existing code used</h2>
+<p>PyTorch provides the cuBLAS GEMMs, SDPA (flash attention) for prefill attention, embedding lookup and CUDA graph capture. Everything else is our own Triton and Python code: the kernels, the fusion, the weight re-layout, the graph design and the split-K decode attention.</p>
+</body></html>

@@ -166,11 +166,9 @@ ATTN_CH = 64          # keys per split in decode attention
 
 
 # ============================================================================ the backbone
-import os
-_dt = {"bf16": torch.bfloat16, "fp32": torch.float32}
-BB_INTER = _dt[os.environ.get("GDNK_INTER", "fp32")]      # u, w in fp32 (top-1 98.9% vs 98.7% in bf16); the rest bf16
-BB_H = _dt[os.environ.get("GDNK_H", "bf16")]
-BB_QK = _dt[os.environ.get("GDNK_QK", "bf16")]
+# Precision of the GDN prefill intermediates inside the backbone: u and w of the in-chunk solve stay fp32
+# (top-1 98.9% vs 98.7% in bf16); the chunk-start states and qd, kd, attn are bf16.
+BB_INTER, BB_H, BB_QK = torch.float32, torch.bfloat16, torch.bfloat16
 
 class _State:
     """Everything one batch shape needs, at fixed addresses (so a captured decode graph stays valid)."""

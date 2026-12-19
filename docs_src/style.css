@@ -1,0 +1,14 @@
+@page { size: A4; margin: 13mm 14mm; }
+body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 9.6pt; line-height: 1.38; color: #1a1a1a; margin: 0; }
+h1 { font-size: 15pt; margin: 0 0 2px 0; }
+.sub { color: #555; font-size: 9pt; margin-bottom: 8px; }
+h2 { font-size: 10.5pt; margin: 10px 0 3px 0; color: #0b3d75; border-bottom: 1px solid #d5dde8; padding-bottom: 1px; }
+p { margin: 3px 0; }
+ul { margin: 3px 0 3px 16px; padding: 0; }
+li { margin: 1px 0; }
+code { font-family: Menlo, monospace; font-size: 8.6pt; background: #f2f4f7; padding: 0 2px; border-radius: 2px; }
+table { border-collapse: collapse; margin: 4px 0; font-size: 9pt; }
+th, td { border: 1px solid #ccd3dd; padding: 2px 7px; text-align: right; }
+th { background: #eef2f7; }
+td:first-child, th:first-child { text-align: left; }
+.note { color: #555; font-size: 8.6pt; }

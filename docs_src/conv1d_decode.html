@@ -1,0 +1,33 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><title>conv1d_decode</title></head><body>
+<h1>conv1d_decode: in-place state shift and convolution in one kernel</h1>
+<div class="sub">IICPC Winter AI Hackathon 2026, GPU track (Gated DeltaNet Kernel Challenge) &middot; Kalpit</div>
+
+<h2>What it computes</h2>
+<p>For one new token per sequence (<code>x [B, 6144]</code> bf16), it shifts the conv state <code>[B, 6144, 4]</code> left by one and appends x. The state is updated <b>in place</b>. It then computes <code>y = silu(&Sigma;<sub>j</sub> weight[c, j] &middot; state[b, c, j])</code>. The kernel is specialized for C = 6144 and K = 4; B is any value &ge; 1.</p>
+
+<h2>How the work is divided</h2>
+<ul>
+<li>The grid is <code>(6144 / 256, B)</code> with 4 warps. Each program owns 256 channels of one sequence and loads its state as one <b>[256, 4] tile</b> (8 contiguous bytes per channel).</li>
+<li><b>Shift without a copy:</b> the program reads <code>state[c, j+1]</code> for j &lt; 3 and takes x for j = 3, then writes the result back over the same tile. Each (b, c) belongs to exactly one program, and all reads come before the store, so the in-place update is safe.</li>
+<li>The new state, the 4-tap dot product and SiLU are fused into a single launch. The baseline uses <code>torch.cat</code>, <code>copy_</code>, a multiply, a sum and SiLU: 5 or more kernels and an extra state round trip.</li>
+</ul>
+
+<h2>Data movement and precision</h2>
+<ul>
+<li>Each step reads the state, x and the weights once, and writes the state and y once. The state values are copied unchanged, so the new state is <b>bit-exact</b>, as the check requires.</li>
+<li>The products are accumulated in fp32 and the output is rounded to bf16 once. The worst relative L2 error of y is 5.4e-5 (the limit is 1e-2).</li>
+<li><b>Strided variant (own design):</b> x can have any row stride. The backbone reads the qkv columns directly from the fused projection output (row stride 8224).</li>
+</ul>
+
+<h2>Measured speedups (RTX 4060 Ti, organizers' evaluate.py)</h2>
+<table><tr><th>B</th><th>baseline ms</th><th>ours ms</th><th>speedup</th></tr>
+<tr><td>1</td><td>0.0174</td><td>0.0041</td><td>4.25x</td></tr>
+<tr><td>32</td><td>0.0737</td><td>0.0178</td><td>4.13x</td></tr>
+<tr><td>256</td><td>0.6339</td><td>0.1292</td><td>4.90x</td></tr></table>
+
+<h2>What limits it now</h2>
+<p>At B = 1 and B = 32 the time is essentially the cost of one kernel launch (about 4 &micro;s); the data is only 0.07&ndash;2 MB. At B = 256 the kernel moves 25 MB, so it is limited by memory bandwidth. Inside the backbone the call is part of the decode CUDA graph, which removes its launch cost.</p>
+
+<h2>Existing code used</h2>
+<p>The approach (one program per block of channels: shift, append, then SiLU of the dot product) is the same as the handout's example <code>examples/triton_conv_decode</code>. Our own changes are three. First, the state is loaded and stored as one [256, 4] tile rather than as 4 separate per-tap accesses. Second, there is a strided-input variant for the backbone. Third, the block size is different (256 instead of 1024). No other code is used.</p>
+</body></html>

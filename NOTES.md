@@ -31,9 +31,22 @@
 - `submission/solution.py`: the entry point
 - `submission/tools/`: dev scripts (profiling, fla comparison). **Remove before the final submission.**
 
-## Next steps (by expected gain)
-1. Done: gdn_prefill split into state and output passes (the same split as fla; credit fla in the PDF).
-2. Rejected: int8 decode weights (top-1).
-3. Done: gdn_decode tuned.
-4. Prefill: fuse conv/silu into GEMM epilogues (small gains, since GEMMs dominate).
-5. Write the one-page PDFs (docs/<kernel>.pdf and docs/backbone.pdf) and the presentation; ask at the meet which GPU is used for scoring.
+## Final submission (built by `./make_submission.sh`)
+- `dist/submission/`: `solution.py`, `gdnk_kernels.py`, `gdnk_backbone.py`, and `docs/<kernel>.pdf` (5) plus `docs/backbone.pdf`. All are one page; dev tools are excluded. `dist/submission.zip` is the same as a zip.
+- `presentation/presentation.pdf`: the 9-slide final presentation. Sources are in `docs_src/*.html` (rendered with headless Chrome).
+- Verified 2026-12-19: the packaged copy passes the full evaluate.py (e2e 2.94x, top-1 98.89%, all kernels correct).
+- Stress-tested at the limits against the base model: 1-token prompt + 256 decode steps, T = 63/64/65, B = 64 x T = 1/1024/4096
+  (64 x 4096 peaks at 7.6 GiB with grouped prefill). No extra libraries, so no requirements.txt is needed.
+
+## Checklist (problem statement, section 7 and the rules)
+- [x] solution.py with all five kernels and the Backbone; all correctness checks pass
+- [x] a one-page PDF per optimized kernel and docs/backbone.pdf (each says what is our own and what is credited)
+- [x] the final presentation (presentation/presentation.pdf)
+- [x] rules: no global flags or stream misuse, no result caching, no input detection; code stays in the submission directory
+- [ ] when the organizers publish the scoring GPU and timing document: re-run `./gdn.sh eval` there if possible, then update
+      the numbers in docs_src and rebuild (the PDFs quote RTX 4060 Ti numbers)
+- [ ] submit dist/submission (and the presentation) through the organizers' portal before the deadline
+
+## Possible further work (small expected gains on the 4060 Ti)
+- Fuse the conv into the gdn_prefill preparation kernel, and silu*mul into a custom down-GEMM (each about 3-5% of prefill).
+- Re-tune block sizes on the scoring GPU (H100/A100 have different SM counts and bandwidth).

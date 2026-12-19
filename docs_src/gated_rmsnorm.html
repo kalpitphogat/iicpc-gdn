@@ -1,0 +1,33 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><title>gated_rmsnorm</title></head><body>
+<h1>gated_rmsnorm: one fused Triton kernel</h1>
+<div class="sub">IICPC Winter AI Hackathon 2026, GPU track (Gated DeltaNet Kernel Challenge) &middot; Kalpit</div>
+
+<h2>What it computes</h2>
+<p><code>y = weight &middot; x / sqrt(mean(x&sup2;) + eps) &middot; silu(z)</code> for every row of <code>x, z [N, 128]</code> bf16, with <code>weight [128]</code> fp32. The head dimension is fixed at D = 128 (the model's size); N is any value &ge; 1.</p>
+
+<h2>How the work is divided</h2>
+<ul>
+<li>One program handles a tile of <b>BN rows &times; 128 columns</b>: BN = 16 for N &le; 4096 and 32 for larger N, with 4 warps. The grid is <code>ceil(N / BN)</code>.</li>
+<li>The whole operation is one kernel: the row sum of squares, the reciprocal square root, the weight, sigmoid(z), and both products. The baseline runs about 10 separate PyTorch kernels, each a full pass over memory.</li>
+</ul>
+
+<h2>Data movement and precision</h2>
+<ul>
+<li>Each element of x and z is read once and each element of y is written once (6 bytes per element in total). There is no shared-memory staging: a row of 128 bf16 values is a single coalesced 256-byte access.</li>
+<li>All arithmetic is in fp32 registers, and the output is rounded to bf16 once. The worst relative L2 error over all checked cases is far below the limit (1e-2).</li>
+<li><b>Strided variant (own design):</b> z can be addressed as <code>(row / 16) &middot; stride + (row % 16) &middot; 128</code>. The backbone therefore reads z directly out of the fused projection output, with no copy. The slot function is the contiguous case (stride = 2048).</li>
+</ul>
+
+<h2>Measured speedups (RTX 4060 Ti, organizers' evaluate.py)</h2>
+<table><tr><th>N (rows)</th><th>baseline ms</th><th>ours ms</th><th>speedup</th></tr>
+<tr><td>16</td><td>0.0205</td><td>0.0034</td><td>5.95x</td></tr>
+<tr><td>4,096</td><td>0.0709</td><td>0.0154</td><td>4.62x</td></tr>
+<tr><td>65,536</td><td>2.1228</td><td>0.2079</td><td>10.21x</td></tr>
+<tr><td>262,144</td><td>8.7634</td><td>0.8059</td><td>10.87x</td></tr></table>
+
+<h2>What limits it now</h2>
+<p>For large N the kernel is limited by memory bandwidth: 262,144 rows move 201 MB, which takes 0.70 ms at the card's 288 GB/s, against 0.81 ms measured. For small N it is limited by the cost of a single kernel launch (about 3&ndash;4 &micro;s).</p>
+
+<h2>Existing code used</h2>
+<p>None. The kernel is our own Triton code, and Triton is the only library it uses.</p>
+</body></html>
