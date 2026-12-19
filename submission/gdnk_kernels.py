@@ -314,6 +314,7 @@ PREFILL_PREC = "tf32"
 H_DTYPE = torch.bfloat16    # per-chunk start states
 INTER_DTYPE = torch.bfloat16  # w, u/vn, qd, kd, attn
 BV_STATE, BV_OUT = 16, 64
+PREP_SB, PREP_WARPS, STATE_WARPS, OUT_WARPS = 16, 4, 4, 8          # swept on a 4060 Ti
 
 
 def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, wu_dtype=None, h_dtype=None, qk_dtype=None):
@@ -335,13 +336,13 @@ def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, wu_dtype=None, h_d
     lsc = torch.empty(B * H, NC, CHUNK, CHUNK, **f32)          # scratch: L per chunk
     fsc = torch.empty(B * H, NC, 2, CHUNK, **f32)              # scratch: beta and beta e^gc per chunk
     _gdn_chunk_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, w, u, qd, kd, at, cd, lsc, fsc, uw, T, NC, ab_stride,
-                                 HH=H, DD=D, BT=CHUNK, SB=16, PREC=PREFILL_PREC, SCR=scr, num_warps=4, num_stages=1)
+                                 HH=H, DD=D, BT=CHUNK, SB=PREP_SB, PREC=PREFILL_PREC, SCR=scr, num_warps=PREP_WARPS, num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
     hst = torch.empty(B * H, NC, D, D, device=dev, dtype=h_dtype or H_DTYPE)
     _gdn_chunk_state[(D // BV_STATE, B * H)](w, u, kd, cd, hst, S, NC, DD=D, BT=CHUNK, BV=BV_STATE,
-                                             PREC=PREFILL_PREC, num_warps=4, num_stages=2)
+                                             PREC=PREFILL_PREC, num_warps=STATE_WARPS, num_stages=2)
     _gdn_chunk_out[(NC, D // BV_OUT, B * H)](qd, at, hst, u, o, T, NC, HH=H, DD=D, BT=CHUNK, BV=BV_OUT,
-                                             PREC=PREFILL_PREC, num_warps=4, num_stages=1)
+                                             PREC=PREFILL_PREC, num_warps=OUT_WARPS, num_stages=1)
     return o
 
 

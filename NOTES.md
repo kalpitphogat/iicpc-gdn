@@ -16,10 +16,12 @@
 | gdn_prefill | 6.5x (on par with fla's speed and more accurate: o error 3.5e-3 vs fla 4.3e-3) |
 | gdn_decode | 5.2x (near the floor at B=32/256) |
 | conv1d_decode | 4.4x (launch-bound at 4 us) |
-| end-to-end | 2.82x: prefill 3.4-3.5x, decode 1.9x (B=1) / 2.8x (B=32); top-1 98.95%, KL 7.9e-4 |
+| end-to-end | 2.96x: prefill 3.7-3.8x, decode 2.0x (B=1) / 2.8x (B=32); top-1 98.89%, KL 7.8e-4 |
 
 ## Decisions and experiments
-- Backbone prefill uses fp32 intermediates: top-1 99.1% vs 98.7% with bf16 (the slot kernel uses bf16; its tolerances pass 4x).
+- Backbone prefill keeps only u, w in fp32; states, qd, kd and attn are bf16 (top-1 98.9%). All-bf16 gives 98.7%. The slot kernel is all-bf16 (its tolerances pass 4x).
+- cuBLAS GEMMs run at 44-46 TFLOPS (the 4060 Ti's bf16 peak); the GEMM layout makes no difference. Decode GEMVs inside the graph run at about 290 GB/s (the memory floor).
+- gdn_prefill launch settings were swept: the current ones are within 1% of the best.
 - int8 weight-only quantization was rejected: layers 97.96% top-1 (fail), LM head only 98.42% (too thin a margin).
 - Decode B=1 is at about 90% of the weight-read floor (1.6 GB per step); prefill is mostly cuBLAS GEMMs (near peak).
 
