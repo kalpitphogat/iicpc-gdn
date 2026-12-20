@@ -20,8 +20,8 @@
 </ul>
 
 <h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
-<table><tr><th>B</th><th>baseline ms</th><th>ours ms</th><th>speedup</th><th>Tesla T4 speedup</th></tr><tr><td>1</td><td>0.0627</td><td>0.0102</td><td>6.12x</td><td>6.49x</td></tr><tr><td>32</td><td>1.2134</td><td>0.2710</td><td>4.48x</td><td>4.59x</td></tr><tr><td>256</td><td>10.5503</td><td>2.1023</td><td>5.02x</td><td>4.39x</td></tr></table>
-<p class="note">Geometric mean: 5.16x on the RTX 4060 Ti, 5.08x on the T4.</p>
+<table><tr><th>B</th><th>baseline ms</th><th>ours ms</th><th>speedup</th><th>Tesla T4 speedup</th></tr><tr><td>1</td><td>0.0627</td><td>0.0102</td><td>6.12x</td><td>6.60x</td></tr><tr><td>32</td><td>1.2134</td><td>0.2710</td><td>4.48x</td><td>4.60x</td></tr><tr><td>256</td><td>10.5503</td><td>2.1023</td><td>5.02x</td><td>4.39x</td></tr></table>
+<p class="note">Geometric mean: 5.16x on the RTX 4060 Ti, 5.11x on the T4.</p>
 
 <h2>What limits it now</h2>
 <p>Memory bandwidth for B &ge; 32. At B = 32 the state traffic is 67 MB, at least 0.23 ms at 288 GB/s, against 0.27 ms measured. At B = 256 it is 537 MB, at least 1.86 ms, against 2.10 ms measured: 88&ndash;89% of peak bandwidth. At B = 1 the time is close to the cost of one kernel launch.</p>

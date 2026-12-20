@@ -167,10 +167,42 @@ def gdn_decode(qkv, a, b, A_log, dt_bias, state):
 # Stage 2 (sequential over chunks) carries only the 128 x BV state and saves it at every chunk start; stage 3 then
 # computes all chunk outputs in parallel. (Same split as flash-linear-attention's chunk_fwd_h / chunk_fwd_o.)
 @triton.jit
+def _gdn_chunk_qk16(qkv_ptr, qn_ptr, kn_ptr, T, NC, HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr,
+                    NQ: tl.constexpr):
+    """l2-normalized q (scaled) and k of one (chunk, head) in fp16, [BH, NC, BT, DD] (rows past T are 0)."""
+    ic = tl.program_id(0)
+    bh = tl.program_id(1)
+    bi = bh // HH
+    h = bh % HH
+    CC: tl.constexpr = 3 * HH * DD
+    DQ: tl.constexpr = DD // NQ
+    r = tl.arange(0, BT)
+    t = ic * BT + r
+    mk = (t < T)[:, None]
+    d = tl.arange(0, DQ)
+    base = qkv_ptr + bi * T * CC + t[:, None] * CC + h * DD + d[None, :]
+    sq = tl.zeros([BT], dtype=tl.float32)
+    sk = tl.zeros([BT], dtype=tl.float32)
+    for qi in tl.static_range(NQ):
+        qv = tl.load(base + qi * DQ, mask=mk, other=0.0).to(tl.float32)
+        kv = tl.load(base + HH * DD + qi * DQ, mask=mk, other=0.0).to(tl.float32)
+        sq += tl.sum(qv * qv, axis=1)
+        sk += tl.sum(kv * kv, axis=1)
+    nq = tl.rsqrt(sq + 1e-6) * (1.0 / tl.sqrt(DD * 1.0))
+    nk = tl.rsqrt(sk + 1e-6)
+    ob = (bh * NC + ic).to(tl.int64) * BT * DD + r[:, None] * DD + d[None, :]
+    for qi in tl.static_range(NQ):
+        qv = tl.load(base + qi * DQ, mask=mk, other=0.0).to(tl.float32) * nq[:, None]
+        kv = tl.load(base + HH * DD + qi * DQ, mask=mk, other=0.0).to(tl.float32) * nk[:, None]
+        tl.store(qn_ptr + ob + qi * DQ, qv.to(tl.float16))
+        tl.store(kn_ptr + ob + qi * DQ, kv.to(tl.float16))
+
+
+@triton.jit
 def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
                     w_ptr, u_ptr, qd_ptr, kd_ptr, at_ptr, cd_ptr, l_ptr, f_ptr, uw_ptr, T, NC, AS,
                     HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, SB: tl.constexpr, PREC: tl.constexpr,
-                    SCR: tl.constexpr, NQ: tl.constexpr):
+                    SCR: tl.constexpr, NQ: tl.constexpr, kk_ptr, qk_ptr, PRE: tl.constexpr):
     # The 128-wide head dimension is processed in NQ slices of DD/NQ columns, so every dot operand is at most
     # 64 x DD/NQ (NQ = 4: 32-wide slices, 18 KB of shared memory, so it also fits 64 KB GPUs such as the T4).
     ic = tl.program_id(0)
@@ -211,10 +243,15 @@ def _gdn_chunk_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr,
     for qi in tl.static_range(NQ):                                   # pass 2: kk^T, qk^T and the decayed q, k
         qv = tl.load(base + qi * DQ, mask=mk, other=0.0).to(tl.float32) * nq[:, None]
         kv = tl.load(base + HH * DD + qi * DQ, mask=mk, other=0.0).to(tl.float32) * nk[:, None]
-        kk += tl.dot(kv, tl.trans(kv), input_precision=PREC)
-        qk += tl.dot(qv, tl.trans(kv), input_precision=PREC)
+        if not PRE:
+            kk += tl.dot(kv, tl.trans(kv), input_precision=PREC)
+            qk += tl.dot(qv, tl.trans(kv), input_precision=PREC)
         tl.store(qd_ptr + ob + qi * DQ, (qv * eg[:, None]).to(qd_ptr.dtype.element_ty))
         tl.store(kd_ptr + ob + qi * DQ, (kv * ekd[:, None]).to(kd_ptr.dtype.element_ty))
+    if PRE:                                                          # k k^T and q k^T from cuBLAS (fp16 tensor cores)
+        pb = (bh * NC + ic).to(tl.int64) * BT * BT + r[:, None] * BT + r[None, :]
+        kk = tl.load(kk_ptr + pb).to(tl.float32)
+        qk = tl.load(qk_ptr + pb).to(tl.float32)
     L = tl.where(r[:, None] > r[None, :], kk * beta[:, None] * decay, 0.0)
     tl.store(at_ptr + (bh * NC + ic) * BT * BT + r[:, None] * BT + r[None, :], (qk * decay).to(at_ptr.dtype.element_ty))
     tl.store(cd_ptr + bh * NC + ic, tl.exp(gl))
@@ -331,6 +368,33 @@ def _cfg(dev):
 PREP_NQ = 4                     # head-dim slices in stage 1: 18 KB of shared memory, fits 64 KB GPUs such as the T4
 
 
+PREP_MODE = "auto"               # k k^T and q k^T of stage 1 on cuBLAS fp16 tensor cores on GPUs with compute capability < 8.0
+
+
+def _prep_on_cublas(dev):
+    if PREP_MODE != "auto":
+        return PREP_MODE == "cublas"
+    return torch.cuda.get_device_capability(dev) < (8, 0)
+
+
+OUT_MODE = "auto"                # stage 3 on cuBLAS fp16 tensor cores where Triton dots have none (compute capability < 8.0)
+
+
+def _out_on_cublas(dev):
+    if OUT_MODE != "auto":
+        return OUT_MODE == "cublas"
+    return torch.cuda.get_device_capability(dev) < (8, 0)
+
+
+def _gdn_out_cublas(qd, at, hst, vn, o, B, T, NC):
+    """Stage 3 as two batched fp16 GEMMs over all (head, chunk) pairs: o = (q e^gc) h_c + attn v'. Inputs are bounded
+    (normalized q times decays <= 1, attn <= 1, states and v' far inside the fp16 range); fp32 accumulation in cuBLAS."""
+    n = qd.shape[0] * NC
+    out = torch.bmm(qd.view(n, CHUNK, D).half(), hst.view(n, D, D).half())
+    out = torch.baddbmm(out, at.view(n, CHUNK, CHUNK).half(), vn.view(n, CHUNK, D).half())
+    o.copy_(out.view(B, H, NC * CHUNK, D)[:, :, :T].transpose(1, 2))
+
+
 def _prep_nq(dev):
     return PREP_NQ
 
@@ -353,17 +417,30 @@ def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, wu_dtype=None, h_d
     cd = torch.empty(B * H, NC, **f32)
     lsc = torch.empty(B * H, NC, CHUNK, CHUNK, **f32)          # scratch: L per chunk
     fsc = torch.empty(B * H, NC, 2, CHUNK, **f32)              # scratch: beta and beta e^gc per chunk
+    pre = _prep_on_cublas(dev)
+    if pre:
+        n = B * H * NC
+        qn = torch.empty(B * H, NC, CHUNK, D, device=dev, dtype=torch.float16)
+        kn = torch.empty_like(qn)
+        _gdn_chunk_qk16[(NC, B * H)](qkv, qn, kn, T, NC, HH=H, DD=D, BT=CHUNK, NQ=_prep_nq(dev), num_warps=4)
+        kkb = torch.bmm(kn.view(n, CHUNK, D), kn.view(n, CHUNK, D).transpose(1, 2))
+        qkb = torch.bmm(qn.view(n, CHUNK, D), kn.view(n, CHUNK, D).transpose(1, 2))
+    else:
+        kkb = qkb = cd
     _gdn_chunk_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, w, u, qd, kd, at, cd, lsc, fsc, uw, T, NC, ab_stride,
                                  HH=H, DD=D, BT=CHUNK, SB=_cfg(dev)["PREP_SB"], PREC=PREFILL_PREC, SCR=scr, NQ=_prep_nq(dev),
-                                 num_warps=_cfg(dev)["PREP_WARPS"], num_stages=1)
+                                 kk_ptr=kkb, qk_ptr=qkb, PRE=pre, num_warps=_cfg(dev)["PREP_WARPS"], num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
     hst = torch.empty(B * H, NC, D, D, device=dev, dtype=h_dtype or H_DTYPE)
     cf = _cfg(dev)
     _gdn_chunk_state[(D // cf["BV_STATE"], B * H)](w, u, kd, cd, hst, S, NC, DD=D, BT=CHUNK, BV=cf["BV_STATE"],
                                                    PREC=PREFILL_PREC, num_warps=cf["STATE_WARPS"],
                                                    num_stages=cf["STATE_STAGES"])
-    _gdn_chunk_out[(NC, D // cf["BV_OUT"], B * H)](qd, at, hst, u, o, T, NC, HH=H, DD=D, BT=CHUNK, BV=cf["BV_OUT"],
-                                                   PREC=PREFILL_PREC, num_warps=cf["OUT_WARPS"], num_stages=1)
+    if _out_on_cublas(dev):
+        _gdn_out_cublas(qd, at, hst, u, o, B, T, NC)
+    else:
+        _gdn_chunk_out[(NC, D // cf["BV_OUT"], B * H)](qd, at, hst, u, o, T, NC, HH=H, DD=D, BT=CHUNK, BV=cf["BV_OUT"],
+                                                       PREC=PREFILL_PREC, num_warps=cf["OUT_WARPS"], num_stages=1)
     return o
 
 

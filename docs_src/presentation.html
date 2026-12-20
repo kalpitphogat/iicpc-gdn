@@ -37,12 +37,12 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <div><table>
 <tr><th>part 1: kernel</th><th>RTX 4060 Ti</th><th>Tesla T4</th></tr>
 <tr><td>conv1d_prefill</td><td>26.4x</td><td>24.9x</td></tr>
-<tr><td>gated_rmsnorm</td><td>7.4x</td><td>8.5x</td></tr>
-<tr><td>gdn_prefill</td><td>7.4x</td><td>1.7x</td></tr>
+<tr><td>gated_rmsnorm</td><td>7.4x</td><td>8.4x</td></tr>
+<tr><td>gdn_prefill</td><td>7.4x</td><td>2.0x</td></tr>
 <tr><td>gdn_decode</td><td>5.2x</td><td>5.1x</td></tr>
-<tr><td>conv1d_decode</td><td>4.4x</td><td>6.3x</td></tr></table></div>
-<div><p style="margin-top:0">Part 2: end-to-end backbone</p><div class="big">3.00x <span style="font-size:24pt" class="muted">RTX 4060 Ti</span></div><div class="big">4.11x <span style="font-size:24pt" class="muted">Tesla T4</span></div>
-<ul><li>top-1 agreement <b>98.8&ndash;99.4%</b> (limit 98%), KL &le; 8.0e-4 (limit 1e-2)</li>
+<tr><td>conv1d_decode</td><td>4.4x</td><td>6.2x</td></tr></table></div>
+<div><p style="margin-top:0">Part 2: end-to-end backbone</p><div class="big">3.00x <span style="font-size:24pt" class="muted">RTX 4060 Ti</span></div><div class="big">4.21x <span style="font-size:24pt" class="muted">Tesla T4</span></div>
+<ul><li>top-1 agreement <b>98.8&ndash;99.5%</b> (limit 98%), KL &le; 8.0e-4 (limit 1e-2)</li>
 <li>every kernel passes every correctness case, including real activations</li></ul></div>
 </div>
 <div class="foot"><span>Speedups are the organizers' geometric means over the benchmark shapes and scenarios</span><span>2</span></div></div>
@@ -92,13 +92,13 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 
 <div class="s"><h2>End-to-end results</h2>
 <table><tr><th>scenario</th><th>RTX 4060 Ti (baseline / ours)</th><th>speedup</th><th>Tesla T4 (baseline / ours)</th><th>speedup</th></tr>
-<tr><td>prefill B=1, T=4096</td><td>606.6 / 157.9 ms</td><td>3.84x</td><td>2618 / 847 ms</td><td>3.09x</td></tr>
-<tr><td>prefill B=8, T=512</td><td>589.2 / 149.6 ms</td><td>3.94x</td><td>2290 / 518 ms</td><td>4.40x</td></tr>
-<tr><td>decode B=1, ctx 512</td><td>11.69 / 6.05 ms</td><td>1.93x</td><td>40.75 / 8.50 ms</td><td>4.79x</td></tr>
-<tr><td>decode B=32, ctx 256</td><td>31.42 / 11.35 ms</td><td>2.77x</td><td>94.20 / 21.51 ms</td><td>4.36x</td></tr>
-<tr><td><b>geometric mean</b></td><td></td><td><b>3.00x</b></td><td></td><td><b>4.11x</b></td></tr></table>
+<tr><td>prefill B=1, T=4096</td><td>606.6 / 157.9 ms</td><td>3.84x</td><td>2661 / 823 ms</td><td>3.22x</td></tr>
+<tr><td>prefill B=8, T=512</td><td>589.2 / 149.6 ms</td><td>3.94x</td><td>2293 / 488 ms</td><td>4.72x</td></tr>
+<tr><td>decode B=1, ctx 512</td><td>11.69 / 6.05 ms</td><td>1.93x</td><td>40.16 / 8.50 ms</td><td>4.72x</td></tr>
+<tr><td>decode B=32, ctx 256</td><td>31.42 / 11.35 ms</td><td>2.77x</td><td>94.92 / 21.65 ms</td><td>4.39x</td></tr>
+<tr><td><b>geometric mean</b></td><td></td><td><b>3.00x</b></td><td></td><td><b>4.21x</b></td></tr></table>
 <ul style="margin-top:6mm"><li><b>RTX 4060 Ti:</b> prefill GEMMs run at the bf16 peak (44&ndash;46 TFLOPS), and decode reads 1.6 GB of weights per step at about 290 GB/s (the floor).</li>
-<li><b>T4:</b> there is no bf16 tensor-core path, so the backbone switches to fp16 GEMMs and attention (24 vs 2.4 TFLOPS) and per-GPU launch settings automatically.</li></ul>
+<li><b>T4:</b> there is no bf16 tensor-core path, so the backbone switches to fp16 GEMMs and attention (24 vs 2.4 TFLOPS), cuBLAS fp16 for gdn_prefill's batched products, and per-GPU launch settings automatically.</li></ul>
 <div class="foot"><span></span><span>7</span></div></div>
 
 <div class="s"><h2>Correctness by construction</h2>

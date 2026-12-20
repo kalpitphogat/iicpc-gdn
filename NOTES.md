@@ -12,15 +12,16 @@
 | part | RTX 4060 Ti (user7) | Tesla T4 (Kaggle) |
 |---|---|---|
 | conv1d_prefill | 26.4x | 24.9x |
-| gated_rmsnorm | 7.4x | 8.5x |
-| gdn_prefill | 7.4x | 1.7x |
+| gated_rmsnorm | 7.4x | 8.4x |
+| gdn_prefill | 7.4x | 2.0x |
 | gdn_decode | 5.2x | 5.1x |
-| conv1d_decode | 4.4x | 6.3x |
-| end-to-end | **3.00x** (top-1 98.8%) | **4.11x** (top-1 99.4%) |
+| conv1d_decode | 4.4x | 6.2x |
+| end-to-end | **3.00x** (top-1 98.8%) | **4.21x** (top-1 99.5%) |
 
 The scoring GPU is reportedly a **T4** (from a competitor's public notes; not yet confirmed). T4-specific handling:
 fp16 GEMMs and attention on compute capability < 8.0 (cuBLAS bf16 2.4 vs fp16 24 TFLOPS on a T4), per-GPU prefill
-launch settings (8 warps on the T4), and stage 1 of gdn_prefill in 4 head-dim slices (18 KB of shared memory; the T4
+launch settings (8 warps on the T4), k k^T / q k^T of stage 1 and all of stage 3 of gdn_prefill on cuBLAS fp16 (T4 only;
+a cuBLAS state-pass loop was slower than the tuned Triton one), and stage 1 of gdn_prefill in 4 head-dim slices (18 KB of shared memory; the T4
 allows 64 KB). Run on a T4 with `./kaggle.sh '<command>'` (a private Kaggle kernel; the token is in ~/.kaggle/access_token).
 
 ## Decisions and experiments
