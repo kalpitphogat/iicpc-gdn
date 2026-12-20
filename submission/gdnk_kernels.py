@@ -316,8 +316,18 @@ def _gdn_chunk_out(qd_ptr, at_ptr, h_ptr, vn_ptr, o_ptr, T, NC,
 PREFILL_PREC = "tf32"
 H_DTYPE = torch.bfloat16    # per-chunk start states
 INTER_DTYPE = torch.bfloat16  # w, u/vn, qd, kd, attn
-BV_STATE, BV_OUT = 16, 64
-PREP_SB, PREP_WARPS, STATE_WARPS, OUT_WARPS = 16, 4, 4, 8          # swept on a 4060 Ti
+# Launch settings of the three prefill stages, swept per GPU class (each within ~1% of its sweep's best):
+#   Ampere and newer (swept on an RTX 4060 Ti) and pre-Ampere (swept on a Tesla T4, where 8 warps matter most).
+PREFILL_CFG = {
+    "sm80+": dict(PREP_SB=16, PREP_WARPS=4, STATE_WARPS=4, STATE_STAGES=2, BV_STATE=16, OUT_WARPS=8, BV_OUT=64),
+    "sm75": dict(PREP_SB=16, PREP_WARPS=8, STATE_WARPS=8, STATE_STAGES=1, BV_STATE=16, OUT_WARPS=8, BV_OUT=16),
+}
+CFG_OVERRIDE = {}                # dev tools only
+
+
+def _cfg(dev):
+    base = PREFILL_CFG["sm80+" if torch.cuda.get_device_capability(dev) >= (8, 0) else "sm75"]
+    return {**base, **CFG_OVERRIDE}
 PREP_NQ = 4                     # head-dim slices in stage 1: 18 KB of shared memory, fits 64 KB GPUs such as the T4
 
 
@@ -344,14 +354,16 @@ def gdn_prefill_into(qkv, a, b, ab_stride, A_log, dt_bias, S, wu_dtype=None, h_d
     lsc = torch.empty(B * H, NC, CHUNK, CHUNK, **f32)          # scratch: L per chunk
     fsc = torch.empty(B * H, NC, 2, CHUNK, **f32)              # scratch: beta and beta e^gc per chunk
     _gdn_chunk_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, w, u, qd, kd, at, cd, lsc, fsc, uw, T, NC, ab_stride,
-                                 HH=H, DD=D, BT=CHUNK, SB=PREP_SB, PREC=PREFILL_PREC, SCR=scr, NQ=_prep_nq(dev),
-                                 num_warps=PREP_WARPS, num_stages=1)
+                                 HH=H, DD=D, BT=CHUNK, SB=_cfg(dev)["PREP_SB"], PREC=PREFILL_PREC, SCR=scr, NQ=_prep_nq(dev),
+                                 num_warps=_cfg(dev)["PREP_WARPS"], num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
     hst = torch.empty(B * H, NC, D, D, device=dev, dtype=h_dtype or H_DTYPE)
-    _gdn_chunk_state[(D // BV_STATE, B * H)](w, u, kd, cd, hst, S, NC, DD=D, BT=CHUNK, BV=BV_STATE,
-                                             PREC=PREFILL_PREC, num_warps=STATE_WARPS, num_stages=2)
-    _gdn_chunk_out[(NC, D // BV_OUT, B * H)](qd, at, hst, u, o, T, NC, HH=H, DD=D, BT=CHUNK, BV=BV_OUT,
-                                             PREC=PREFILL_PREC, num_warps=OUT_WARPS, num_stages=1)
+    cf = _cfg(dev)
+    _gdn_chunk_state[(D // cf["BV_STATE"], B * H)](w, u, kd, cd, hst, S, NC, DD=D, BT=CHUNK, BV=cf["BV_STATE"],
+                                                   PREC=PREFILL_PREC, num_warps=cf["STATE_WARPS"],
+                                                   num_stages=cf["STATE_STAGES"])
+    _gdn_chunk_out[(NC, D // cf["BV_OUT"], B * H)](qd, at, hst, u, o, T, NC, HH=H, DD=D, BT=CHUNK, BV=cf["BV_OUT"],
+                                                   PREC=PREFILL_PREC, num_warps=cf["OUT_WARPS"], num_stages=1)
     return o
 
 

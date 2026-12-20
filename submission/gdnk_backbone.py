@@ -170,6 +170,25 @@ ATTN_CH = 64          # keys per split in decode attention
 # (top-1 98.9% vs 98.7% in bf16); the chunk-start states and qd, kd, attn are bf16.
 BB_INTER, BB_H, BB_QK = torch.float32, torch.bfloat16, torch.bfloat16
 
+# GEMMs and prefill attention in fp16 on GPUs without bf16 tensor cores (compute capability < 8.0, e.g. the T4):
+# there cuBLAS bf16 GEMMs and SDPA fall back to slow paths, while fp16 has tensor cores. Inputs to every GEMM are
+# normalized activations, far inside the fp16 range; outputs are converted back to bf16. "auto" / "on" / "off".
+import os as _os
+FP16_MODE = _os.environ.get("GDNK_FP16", "auto")
+
+
+def _use_fp16(dev):
+    if FP16_MODE in ("on", "off"):
+        return FP16_MODE == "on"
+    return torch.cuda.get_device_capability(dev) < (8, 0)
+
+
+def mm(x, W):
+    """F.linear in W's dtype (bf16, or fp16 on pre-Ampere GPUs); result in x's dtype."""
+    if W.dtype == x.dtype:
+        return F.linear(x, W)
+    return F.linear(x.to(W.dtype), W).to(x.dtype)
+
 class _State:
     """Everything one batch shape needs, at fixed addresses (so a captured decode graph stays valid)."""
 
@@ -237,12 +256,19 @@ class Backbone:
         C = d.conv_dim
         self.z_off, self.b_off, self.a_off = C, C + H * D, C + H * D + H
         self.head = self.embed                                          # tied LM head
+        self.fp16 = _use_fp16(self.device)
+        if self.fp16:
+            for L in self.layers:
+                for k in ("proj", "gu", "down", "out", "o"):
+                    if k in L:
+                        L[k] = L[k].half()
+            self.head = self.embed.half()
         self.st = None
 
     # ------------------------------------------------------------------ mixers
     def _gdn(self, i, L, x, st, B, T):
         PS = L["proj"].shape[0]
-        proj = F.linear(x, L["proj"])                                   # [B*T, C + 2048 + 16 + 16]
+        proj = mm(x, L["proj"])                                   # [B*T, C + 2048 + 16 + 16]
         a, b = proj[:, self.a_off:], proj[:, self.b_off:]
         if T == 0:                                                      # decode
             y = conv1d_decode_strided(proj, PS, B, st.conv[i], L["conv_w"])
@@ -253,13 +279,13 @@ class Backbone:
             o = gdn_prefill_into(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], BB_INTER, BB_H, BB_QK)
             M = B * T
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
-        return F.linear(yn.view(M, H * D), L["out"])
+        return mm(yn.view(M, H * D), L["out"])
 
     def _attn(self, i, L, x, st, B, T):
         d = self.d
         NH, NKV, HD = d.n_heads, d.n_kv_heads, d.head_dim
         PS = L["proj"].shape[0]
-        proj = F.linear(x, L["proj"])                                   # [M, NH*2*HD + 2*NKV*HD]
+        proj = mm(x, L["proj"])                                   # [M, NH*2*HD + 2*NKV*HD]
         M = proj.shape[0]
         q = torch.empty(M, NH, HD, device=x.device, dtype=x.dtype)
         _attn_prep_kernel[(M, NH + NKV)](proj, PS, L["qn"], L["kn"], self.inv_freq, st.pos, q, st.kc[i], st.vc[i],
@@ -272,10 +298,13 @@ class Backbone:
         else:
             qh = q.view(B, T, NH, HD).transpose(1, 2)
             K, V = st.kc[i][:, :, :T], st.vc[i][:, :, :T]
+            if self.fp16:
+                qh, K, V = qh.half(), K.half(), V.half()
             out = F.scaled_dot_product_attention(qh, K, V, is_causal=True, enable_gqa=True, scale=HD ** -0.5)
+            out = out.to(x.dtype)
             gate = proj[:, :NH * 2 * HD].unflatten(1, (NH, 2 * HD))[:, :, HD:]
-            o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).view(M, NH * HD)
-        return F.linear(o, L["o"])
+            o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).reshape(M, NH * HD)
+        return mm(o, L["o"])
 
     def _layers(self, h, st, B, T):
         eps = self.d.eps
@@ -284,14 +313,14 @@ class Backbone:
         for i, L in enumerate(self.layers):
             y = self._gdn(i, L, x, st, B, T) if L["gdn"] else self._attn(i, L, x, st, B, T)
             x = add_rmsnorm(h, y, L["post_w"], eps)
-            y = F.linear(silu_mul(F.linear(x, L["gu"])), L["down"])
+            y = mm(silu_mul(mm(x, L["gu"])), L["down"])
             x = add_rmsnorm(h, y, self.layers[i + 1]["in_w"] if i + 1 < n else self.final_w, eps)
         return x
 
     def _decode_step(self, st):
         h = F.embedding(st.ids, self.embed)
         x = self._layers(h, st, st.B, 0)
-        logits = F.linear(x, self.head)
+        logits = mm(x, self.head)
         st.pos.add_(1)
         return logits
 
@@ -313,7 +342,7 @@ class Backbone:
             sv = st if (b0, b1) == (0, B) else _StateView(st, b0, b1)
             h = F.embedding(input_ids[b0:b1].reshape(-1), self.embed)
             x = self._layers(h, sv, b1 - b0, T)
-            out.append(F.linear(x.view(b1 - b0, T, -1)[:, -1], self.head))
+            out.append(mm(x.view(b1 - b0, T, -1)[:, -1].contiguous(), self.head))
         st.pos.fill_(T)
         return out[0] if len(out) == 1 else torch.cat(out)
 

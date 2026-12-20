@@ -1,0 +1,58 @@
+{
+  "submission": "/dev/shm/.k.0E927wX5hl/sub",
+  "kernels_provided": [
+    "conv1d_prefill",
+    "conv1d_decode",
+    "gdn_prefill",
+    "gdn_decode",
+    "gated_rmsnorm"
+  ],
+  "own_backbone": true,
+  "gpu": "NVIDIA GeForce RTX 4060 Ti",
+  "e2e": {
+    "correctness": {
+      "top1": 0.9883177280426025,
+      "top1_strict": 0.9778037071228027,
+      "positions": 1712,
+      "mismatches": 20,
+      "kl_mean": 0.0007743585590760675,
+      "kl_max": 0.005722683243496202,
+      "finite": true,
+      "passed": true
+    },
+    "timing": [
+      {
+        "scenario": "prefill_b1_t4096",
+        "baseline_ms": 748.401,
+        "submission_ms": 199.082,
+        "speedup": 3.7177,
+        "unit": "ms per prefill"
+      },
+      {
+        "scenario": "prefill_b8_t512",
+        "baseline_ms": 726.853,
+        "submission_ms": 183.94,
+        "speedup": 3.9369,
+        "unit": "ms per prefill"
+      },
+      {
+        "scenario": "decode_b1_ctx512",
+        "baseline_ms": 12.588,
+        "submission_ms": 6.604,
+        "speedup": 1.8827,
+        "unit": "ms per decode step"
+      },
+      {
+        "scenario": "decode_b32_ctx256",
+        "baseline_ms": 38.391,
+        "submission_ms": 13.822,
+        "speedup": 2.7829,
+        "unit": "ms per decode step"
+      }
+    ],
+    "speedup": 2.9592173329322415,
+    "test_set": "data/dev_test_set.json",
+    "shared_weights": true
+  },
+  "wall_seconds": 57.7
+}
