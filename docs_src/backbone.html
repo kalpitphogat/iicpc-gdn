@@ -1,4 +1,4 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><style>body{font-size:9.1pt;line-height:1.32} h2{margin:7px 0 2px 0} li{margin:0}</style><title>backbone</title></head><body>
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><style>body{font-size:8.7pt;line-height:1.28} h2{margin:6px 0 2px 0;font-size:10pt} li{margin:0} th,td{padding:1px 6px}</style><title>backbone</title></head><body>
 <h1>Backbone: fused Qwen3.5-0.8B with a CUDA-graph decode step</h1>
 <div class="sub">IICPC Winter AI Hackathon 2026, GPU track (Gated DeltaNet Kernel Challenge) &middot; Kalpit</div>
 
@@ -24,22 +24,25 @@
 <h2>Decode as one CUDA graph</h2>
 <p>For each (batch, max_len), all state lives in fixed buffers: conv and SSM states, the KV cache, the token ids and a device-side position counter. The first decode step runs eagerly, which also compiles the kernels, and is recorded as one CUDA graph of the whole step (about 600 kernels). Every later step is a single <code>graph.replay()</code>, and the counter is incremented inside the graph. Logits are returned as a copy. A new prefill of the same shape reuses the graph; a new shape frees the old state first.</p>
 
+<h2>GPUs without bf16 tensor cores (T4)</h2>
+<p>On compute capability &lt; 8.0, the merged GEMMs, the LM head and prefill attention run in <b>fp16</b> (fp16 weight copies; activations converted in and out). There cuBLAS bf16 runs at 2.4 TFLOPS and fp16 at 24 TFLOPS. Every GEMM input is a normalized activation, far inside the fp16 range, and top-1 stays at 99.4%. The prefill-stage launch settings are also chosen per GPU class.</p>
+
 <h2>Memory and precision</h2>
 <ul>
 <li>Large prefills run in groups of at most 16,384 tokens. Each sequence's state is independent, so the results are the same, and peak memory stays bounded at 64 &times; 4096.</li>
-<li>Values are rounded to bf16 at the same points as in the base model (norm outputs, residuals, RoPE terms, silu&middot;up, attention output and gate). On the development set, top-1 agreement is <b>98.9%</b> (limit 98%) and the mean KL is <b>7.8e-4</b> (limit 1e-2).</li>
+<li>Values are rounded to bf16 at the same points as in the base model (norm outputs, residuals, RoPE terms, silu&middot;up, attention output and gate). On the development set, top-1 agreement is 98.8&ndash;99.4% (limit 98%) and the mean KL is below 8.1e-4 (limit 1e-2).</li>
 </ul>
 
-<h2>Measured end-to-end speedups (RTX 4060 Ti, organizers' evaluate.py)</h2>
-<table><tr><th>scenario</th><th>baseline ms</th><th>ours ms</th><th>speedup</th></tr>
-<tr><td>prefill B=1, T=4096</td><td>606.4</td><td>163.3</td><td>3.71x</td></tr>
-<tr><td>prefill B=8, T=512</td><td>589.1</td><td>154.6</td><td>3.81x</td></tr>
-<tr><td>decode B=1, ctx 512 (per step)</td><td>11.92</td><td>6.05</td><td>1.97x</td></tr>
-<tr><td>decode B=32, ctx 256 (per step)</td><td>31.41</td><td>11.34</td><td>2.77x</td></tr>
-<tr><td><b>geometric mean</b></td><td></td><td></td><td><b>2.96x</b></td></tr></table>
+<h2>Measured end-to-end speedups (organizers' evaluate.py)</h2>
+<table><tr><th>scenario</th><th>RTX 4060 Ti: baseline / ours ms</th><th>speedup</th><th>Tesla T4: baseline / ours ms</th><th>speedup</th></tr>
+<tr><td>prefill B=1, T=4096</td><td>606.6 / 157.9</td><td>3.84x</td><td>2617.6 / 846.6</td><td>3.09x</td></tr>
+<tr><td>prefill B=8, T=512</td><td>589.2 / 149.6</td><td>3.94x</td><td>2289.9 / 518.2</td><td>4.40x</td></tr>
+<tr><td>decode B=1, ctx 512 (per step)</td><td>11.69 / 6.05</td><td>1.93x</td><td>40.75 / 8.50</td><td>4.79x</td></tr>
+<tr><td>decode B=32, ctx 256 (per step)</td><td>31.42 / 11.35</td><td>2.77x</td><td>94.20 / 21.51</td><td>4.36x</td></tr>
+<tr><td><b>geometric mean</b> (top-1, KL)</td><td>98.8%, 7.7e-4</td><td><b>3.00x</b></td><td>99.4%, 8.0e-4</td><td><b>4.11x</b></td></tr></table>
 
 <h2>What limits it now</h2>
-<p>In prefill, about 55% of the time is cuBLAS GEMMs running at 44&ndash;46 TFLOPS, the bf16 peak of this card. Decode reads all 1.6 GB of weights every step, at about 290 GB/s inside the graph, which is the memory-bandwidth floor. At B = 32, decode also moves 1.2 GB of fp32 recurrent state per step.</p>
+<p>On the RTX 4060 Ti, about 55% of prefill time is cuBLAS GEMMs running at 44&ndash;46 TFLOPS, the bf16 peak of this card. Decode reads all 1.6 GB of weights every step, at about 290 GB/s inside the graph, which is the memory-bandwidth floor. At B = 32, decode also moves 1.2 GB of fp32 recurrent state per step.</p>
 
 <h2>Existing code used</h2>
 <p>PyTorch provides the cuBLAS GEMMs, SDPA (flash attention) for prefill attention, embedding lookup and CUDA graph capture. Everything else is our own Triton and Python code: the kernels, the fusion, the weight re-layout, the graph design and the split-K decode attention.</p>

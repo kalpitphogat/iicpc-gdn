@@ -19,11 +19,9 @@
 <li><b>Strided variant (own design):</b> x can have any row stride. The backbone reads the qkv columns directly from the fused projection output (row stride 8224).</li>
 </ul>
 
-<h2>Measured speedups (RTX 4060 Ti, organizers' evaluate.py)</h2>
-<table><tr><th>B</th><th>baseline ms</th><th>ours ms</th><th>speedup</th></tr>
-<tr><td>1</td><td>0.0174</td><td>0.0041</td><td>4.25x</td></tr>
-<tr><td>32</td><td>0.0737</td><td>0.0178</td><td>4.13x</td></tr>
-<tr><td>256</td><td>0.6339</td><td>0.1292</td><td>4.90x</td></tr></table>
+<h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
+<table><tr><th>B</th><th>baseline ms</th><th>ours ms</th><th>speedup</th><th>Tesla T4 speedup</th></tr><tr><td>1</td><td>0.0181</td><td>0.0041</td><td>4.41x</td><td>5.08x</td></tr><tr><td>32</td><td>0.0733</td><td>0.0181</td><td>4.05x</td><td>5.99x</td></tr><tr><td>256</td><td>0.6335</td><td>0.1292</td><td>4.90x</td><td>8.06x</td></tr></table>
+<p class="note">Geometric mean: 4.44x on the RTX 4060 Ti, 6.26x on the T4.</p>
 
 <h2>What limits it now</h2>
 <p>At B = 1 and B = 32 the time is essentially the cost of one kernel launch (about 4 &micro;s); the data is only 0.07&ndash;2 MB. At B = 256 the kernel moves 25 MB, so it is limited by memory bandwidth. Inside the backbone the call is part of the decode CUDA graph, which removes its launch cost.</p>

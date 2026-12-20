@@ -8,15 +8,20 @@
 - The public kit is at `~/kalpit/gdn_kit`, the model at `~/kalpit/models/Qwen3.5-0.8B`, and the env at `~/kalpit/gdn_env`.
 - user7's GPU (RTX 4060 Ti 16 GB) is shared: timings are noisy, so use `--share-weights`.
 
-## Status (2026-12-19, full run on an idle 4060 Ti)
-| part | result |
-|---|---|
-| conv1d_prefill | 26.4x (85% of the memory-bandwidth floor) |
-| gated_rmsnorm | 7.4x (near the floor at large N) |
-| gdn_prefill | 6.5x (on par with fla's speed and more accurate: o error 3.5e-3 vs fla 4.3e-3) |
-| gdn_decode | 5.2x (near the floor at B=32/256) |
-| conv1d_decode | 4.4x (launch-bound at 4 us) |
-| end-to-end | 2.96x: prefill 3.7-3.8x, decode 2.0x (B=1) / 2.8x (B=32); top-1 98.89%, KL 7.8e-4 |
+## Status (2026-12-20, full official runs)
+| part | RTX 4060 Ti (user7) | Tesla T4 (Kaggle) |
+|---|---|---|
+| conv1d_prefill | 26.4x | 24.9x |
+| gated_rmsnorm | 7.4x | 8.5x |
+| gdn_prefill | 7.4x | 1.7x |
+| gdn_decode | 5.2x | 5.1x |
+| conv1d_decode | 4.4x | 6.3x |
+| end-to-end | **3.00x** (top-1 98.8%) | **4.11x** (top-1 99.4%) |
+
+The scoring GPU is reportedly a **T4** (from a competitor's public notes; not yet confirmed). T4-specific handling:
+fp16 GEMMs and attention on compute capability < 8.0 (cuBLAS bf16 2.4 vs fp16 24 TFLOPS on a T4), per-GPU prefill
+launch settings (8 warps on the T4), and stage 1 of gdn_prefill in 4 head-dim slices (18 KB of shared memory; the T4
+allows 64 KB). Run on a T4 with `./kaggle.sh '<command>'` (a private Kaggle kernel; the token is in ~/.kaggle/access_token).
 
 ## Decisions and experiments
 - Backbone prefill keeps only u, w in fp32; states, qd, kd and attn are bf16 (top-1 98.9%). All-bf16 gives 98.7%. The slot kernel is all-bf16 (its tolerances pass 4x).

@@ -18,12 +18,9 @@
 <li><b>Strided variant (own design):</b> z can be addressed as <code>(row / 16) &middot; stride + (row % 16) &middot; 128</code>. The backbone therefore reads z directly out of the fused projection output, with no copy. The slot function is the contiguous case (stride = 2048).</li>
 </ul>
 
-<h2>Measured speedups (RTX 4060 Ti, organizers' evaluate.py)</h2>
-<table><tr><th>N (rows)</th><th>baseline ms</th><th>ours ms</th><th>speedup</th></tr>
-<tr><td>16</td><td>0.0205</td><td>0.0034</td><td>5.95x</td></tr>
-<tr><td>4,096</td><td>0.0709</td><td>0.0154</td><td>4.62x</td></tr>
-<tr><td>65,536</td><td>2.1228</td><td>0.2079</td><td>10.21x</td></tr>
-<tr><td>262,144</td><td>8.7634</td><td>0.8059</td><td>10.87x</td></tr></table>
+<h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
+<table><tr><th>N (rows)</th><th>baseline ms</th><th>ours ms</th><th>speedup</th><th>Tesla T4 speedup</th></tr><tr><td>16</td><td>0.0205</td><td>0.0035</td><td>5.93x</td><td>6.64x</td></tr><tr><td>4,096</td><td>0.0707</td><td>0.0154</td><td>4.60x</td><td>6.35x</td></tr><tr><td>65,536</td><td>2.1238</td><td>0.2079</td><td>10.22x</td><td>11.15x</td></tr><tr><td>262,144</td><td>8.7613</td><td>0.8063</td><td>10.87x</td><td>11.22x</td></tr></table>
+<p class="note">Geometric mean: 7.42x on the RTX 4060 Ti, 8.52x on the T4.</p>
 
 <h2>What limits it now</h2>
 <p>For large N the kernel is limited by memory bandwidth: 262,144 rows move 201 MB, which takes 0.70 ms at the card's 288 GB/s, against 0.81 ms measured. For small N it is limited by the cost of a single kernel launch (about 3&ndash;4 &micro;s).</p>
