@@ -11,7 +11,8 @@ import triton
 import triton.language as tl
 
 from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided,
-                          gdn_decode_strided, gdn_prefill_into)
+                          gdn_prefill_into)
+from gdnk_lazy import PERIOD, History, gdn_decode_lazy
 from gdnk_prefill import gdn_prefill_wy
 from gdnk_quant import GROUP, Q8, QWeight, matmul, store_q8
 
@@ -240,8 +241,10 @@ class _State:
         self.pl = torch.empty_like(self.pm)
         self.pa = torch.empty(B, d.n_kv_heads, self.ns, G, d.head_dim, device=dev, dtype=torch.float32)
         self.ids = torch.zeros(B, device=dev, dtype=torch.int64)
-        self.graph = None
-        self.out = None
+        self.hist = {i: History(B, dev) for i in d.gdn_layers}          # deferred state updates (gdnk_lazy.py)
+        self.n = torch.zeros(1, device=dev, dtype=torch.int32)          # how many are pending, on the GPU ...
+        self.pending = 0                                                # ... and on the host
+        self.graphs = None                                              # {flush: (graph, logits)}
 
 
 class _StateView:
@@ -312,7 +315,7 @@ class Backbone:
         a, b = proj[:, self.a_off:], proj[:, self.b_off:]
         if T == 0:                                                      # decode
             y = conv1d_decode_strided(proj, PS, B, st.conv[i], L["conv_w"])
-            o = gdn_decode_strided(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i])
+            o = gdn_decode_lazy(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], st.hist[i], st.n, st.flush)
             M = B
         else:
             y = conv1d_prefill_into(proj, PS, B, T, L["conv_w"], st.conv[i])
@@ -362,11 +365,16 @@ class Backbone:
             x = add_rmsnorm(h, y, self.final_w if last else self.layers[i + 1]["in_w"], eps, q8 and not last)
         return x
 
-    def _decode_step(self, st):
+    def _decode_step(self, st, flush):
+        st.flush = flush
         h = F.embedding(st.ids, self.embed)
         x = self._layers(h, st, st.B, 0)
         logits = mm(x, self.head, True)
         st.pos.add_(1)
+        if flush:
+            st.n.zero_()
+        else:
+            st.n.add_(1)
         return logits
 
     # ------------------------------------------------------------------ interface
@@ -378,6 +386,8 @@ class Backbone:
             self.st = _State(self, B, max_len)
         st = self.st
         st.pos.zero_()
+        st.n.zero_()
+        st.pending = 0
         # Sequences are independent, so a large batch is processed in groups of at most PREFILL_TOKENS tokens:
         # this bounds the activation and scratch memory (64 x 4096 tokens at once would need ~15 GB more).
         G = max(1, min(B, PREFILL_TOKENS // T))
@@ -395,12 +405,18 @@ class Backbone:
     def decode(self, input_ids):
         st = self.st
         st.ids.copy_(input_ids)
-        if st.graph is None:
-            out = self._decode_step(st)                                 # eager (also compiles the kernels)
-            g = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(g):                                   # records only; nothing runs here
-                st.out = self._decode_step(st)
-            st.graph = g
+        flush = st.pending == PERIOD - 1                                # this step writes the recurrent states back
+        st.pending = 0 if flush else st.pending + 1
+        if st.graphs is None:
+            out = self._decode_step(st, flush)                          # eager (also compiles the kernels)
+            graphs, pool = {}, None
+            for f in (False, True):
+                g = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g, pool=pool):                    # records only; nothing runs here
+                    logits = self._decode_step(st, f)
+                graphs[f], pool = (g, logits), g.pool()
+            st.graphs = graphs
             return out
-        st.graph.replay()
-        return st.out.clone()
+        g, logits = st.graphs[flush]
+        g.replay()
+        return logits.clone()

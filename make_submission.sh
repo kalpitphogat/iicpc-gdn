@@ -20,7 +20,7 @@ done
 render presentation "$PWD/presentation/presentation.pdf" & pids+=($!)
 for p in "${pids[@]}"; do wait $p; done
 rm -rf dist && mkdir -p dist/submission/docs
-cp submission/solution.py submission/gdnk_kernels.py submission/gdnk_backbone.py submission/gdnk_quant.py submission/gdnk_prefill.py dist/submission/
+cp submission/solution.py submission/gdnk_kernels.py submission/gdnk_backbone.py submission/gdnk_quant.py submission/gdnk_prefill.py submission/gdnk_lazy.py dist/submission/
 cp submission/docs/*.pdf dist/submission/docs/
 cp README.md dist/
 python3 - <<'PY'
