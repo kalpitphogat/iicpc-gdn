@@ -6,6 +6,8 @@ import torch
 import triton
 import triton.language as tl
 
+from gdnk_prefill import gdn_prefill_wy
+
 H, D, C, K = 16, 128, 6144, 4
 CHUNK = 64
 L2_EPS = 1e-6
@@ -448,6 +450,8 @@ def gdn_prefill(qkv, a, b, A_log, dt_bias):
     """qkv [B,T,C] bf16, a/b [B,T,H] bf16, A_log/dt_bias [H] fp32 -> (o [B,T,H,D] bf16, state [B,H,D,D] fp32)."""
     B = qkv.shape[0]
     S = torch.empty(B, H, D, D, device=qkv.device, dtype=torch.float32)
+    if torch.cuda.get_device_capability(qkv.device) >= (8, 0):
+        return gdn_prefill_wy(qkv, a, b, H, A_log, dt_bias, S), S
     return gdn_prefill_into(qkv, a, b, H, A_log, dt_bias, S), S
 
 

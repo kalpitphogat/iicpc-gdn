@@ -12,7 +12,8 @@ import triton.language as tl
 
 from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided,
                           gdn_decode_strided, gdn_prefill_into)
-from gdnk_quant import QWeight, matmul
+from gdnk_prefill import gdn_prefill_wy
+from gdnk_quant import GROUP, Q8, QWeight, matmul, store_q8
 
 
 # ============================================================================ fused elementwise kernels
@@ -30,7 +31,28 @@ def _add_rmsnorm_kernel(h_ptr, d_ptr, w_ptr, x_ptr, eps, HD: tl.constexpr, HAS_D
     tl.store(x_ptr + row * HD + c, (hf * r * tl.load(w_ptr + c)).to(tl.bfloat16))
 
 
-def add_rmsnorm(h, d, w, eps):
+@triton.jit
+def _add_rmsnorm_q8(h_ptr, d_ptr, w_ptr, q_ptr, s_ptr, eps, HD: tl.constexpr, G: tl.constexpr, HAS_D: tl.constexpr):
+    """_add_rmsnorm_kernel with the normalized output (rounded to bf16 first) stored as int8 groups."""
+    row = tl.program_id(0).to(tl.int64)
+    g = tl.arange(0, HD // G)
+    k = tl.arange(0, G)
+    c = g[:, None] * G + k[None, :]
+    h = tl.load(h_ptr + row * HD + c)
+    if HAS_D:
+        h = (h.to(tl.float32) + tl.load(d_ptr + row * HD + c).to(tl.float32)).to(tl.bfloat16)
+        tl.store(h_ptr + row * HD + c, h)
+    hf = h.to(tl.float32)
+    r = tl.rsqrt(tl.sum(tl.sum(hf * hf, axis=1), axis=0) / HD + eps)
+    store_q8((hf * r * tl.load(w_ptr + c)).to(tl.bfloat16).to(tl.float32), q_ptr, s_ptr, HD, G, row, g, k)
+
+
+def add_rmsnorm(h, d, w, eps, q8=False):
+    if q8:
+        x = Q8(h.shape[0], h.shape[1], h.device)
+        _add_rmsnorm_q8[(h.shape[0],)](h, h if d is None else d, w, x.q, x.s, eps, HD=h.shape[1], G=GROUP,
+                                       HAS_D=d is not None, num_warps=4)
+        return x
     x = torch.empty_like(h)
     _add_rmsnorm_kernel[(h.shape[0],)](h, h if d is None else d, w, x, eps, HD=h.shape[1], HAS_D=d is not None,
                                       num_warps=4)
@@ -48,9 +70,24 @@ def _silu_mul_kernel(gu_ptr, y_ptr, I: tl.constexpr, BI: tl.constexpr):
     tl.store(y_ptr + row * I + c, (s * u).to(tl.bfloat16))
 
 
-def silu_mul(gu):
+@triton.jit
+def _silu_mul_q8(gu_ptr, q_ptr, s_ptr, I: tl.constexpr, G: tl.constexpr, BG: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    g = tl.program_id(1) * BG + tl.arange(0, BG)
+    k = tl.arange(0, G)
+    p = gu_ptr + row * 2 * I + g[:, None] * G + k[None, :]
+    x = tl.load(p).to(tl.float32)
+    s = (x * tl.sigmoid(x)).to(tl.bfloat16).to(tl.float32)
+    store_q8((s * tl.load(p + I).to(tl.float32)).to(tl.bfloat16).to(tl.float32), q_ptr, s_ptr, I, G, row, g, k)
+
+
+def silu_mul(gu, q8=False):
     M, I2 = gu.shape
     I = I2 // 2
+    if q8:
+        y = Q8(M, I, gu.device)
+        _silu_mul_q8[(M, I // GROUP // 8)](gu, y.q, y.s, I=I, G=GROUP, BG=8, num_warps=4)
+        return y
     y = torch.empty(M, I, device=gu.device, dtype=gu.dtype)
     BI = 512
     _silu_mul_kernel[(M, I // BI)](gu, y, I=I, BI=BI, num_warps=4)
@@ -170,6 +207,7 @@ ATTN_CH = 64          # keys per split in decode attention
 # Precision of the GDN prefill intermediates inside the backbone: u and w of the in-chunk solve stay fp32
 # (top-1 98.9% vs 98.7% in bf16); the chunk-start states and qd, kd, attn are bf16.
 BB_INTER, BB_H, BB_QK = torch.float32, torch.bfloat16, torch.bfloat16
+WY_MAT, WY_DT = torch.bfloat16, tl.bfloat16       # Ampere and newer: gdn_prefill_wy's matrices and state operands
 
 # GEMMs and prefill attention run in fp16 on GPUs without bf16 tensor cores (compute capability < 8.0, e.g. the T4):
 # there cuBLAS bf16 GEMMs and SDPA fall back to slow paths, while fp16 has tensor cores. Results return to bf16.
@@ -278,7 +316,10 @@ class Backbone:
             M = B
         else:
             y = conv1d_prefill_into(proj, PS, B, T, L["conv_w"], st.conv[i])
-            o = gdn_prefill_into(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], BB_INTER, BB_H, BB_QK)
+            if self.fp16:
+                o = gdn_prefill_into(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], BB_INTER, BB_H, BB_QK)
+            else:
+                o = gdn_prefill_wy(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], mat=WY_MAT, dt=WY_DT)
             M = B * T
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
         return mm(yn.view(M, H * D), L["out"], T == 0)
@@ -289,11 +330,11 @@ class Backbone:
         PS = L["proj"].shape[0]
         proj = mm(x, L["proj"], T == 0)                                   # [M, NH*2*HD + 2*NKV*HD]
         M = proj.shape[0]
-        q = torch.empty(M, NH, HD, device=x.device, dtype=x.dtype)
+        q = torch.empty(M, NH, HD, device=proj.device, dtype=proj.dtype)
         _attn_prep_kernel[(M, NH + NKV)](proj, PS, L["qn"], L["kn"], self.inv_freq, st.pos, q, st.kc[i], st.vc[i],
                                          st.ML, max(T, 1), d.eps, NH=NH, NKV=NKV, HD=HD, RD=d.rotary_dim, num_warps=4)
         if T == 0:
-            o = torch.empty(B, NH * HD, device=x.device, dtype=x.dtype)
+            o = torch.empty(B, NH * HD, device=proj.device, dtype=proj.dtype)
             _attn_decode_split[(B, NKV, st.ns)](q, st.kc[i], st.vc[i], st.pos, st.pm, st.pl, st.pa, st.ML, st.ns,
                                                 HD ** -0.5, NH=NH, NKV=NKV, HD=HD, CH=ATTN_CH, BN=32, num_warps=4)
             _attn_decode_merge[(B, NH)](st.pm, st.pl, st.pa, proj, PS, o, st.ns, NH=NH, NKV=NKV, HD=HD, num_warps=4)
@@ -303,7 +344,7 @@ class Backbone:
             if self.fp16:
                 qh, K, V = qh.half(), K.half(), V.half()
             out = F.scaled_dot_product_attention(qh, K, V, is_causal=True, enable_gqa=True, scale=HD ** -0.5)
-            out = out.to(x.dtype)
+            out = out.to(proj.dtype)
             gate = proj[:, :NH * 2 * HD].unflatten(1, (NH, 2 * HD))[:, :, HD:]
             o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).reshape(M, NH * HD)
         return mm(o, L["o"], T == 0)
@@ -311,12 +352,14 @@ class Backbone:
     def _layers(self, h, st, B, T):
         eps = self.d.eps
         n = len(self.layers)
-        x = add_rmsnorm(h, None, self.layers[0]["in_w"], eps)
+        q8 = T > 0 and not self.fp16                                    # prefill activations as int8
+        x = add_rmsnorm(h, None, self.layers[0]["in_w"], eps, q8)
         for i, L in enumerate(self.layers):
             y = self._gdn(i, L, x, st, B, T) if L["gdn"] else self._attn(i, L, x, st, B, T)
-            x = add_rmsnorm(h, y, L["post_w"], eps)
-            y = mm(silu_mul(mm(x, L["gu"], T == 0)), L["down"], T == 0)
-            x = add_rmsnorm(h, y, self.layers[i + 1]["in_w"] if i + 1 < n else self.final_w, eps)
+            x = add_rmsnorm(h, y, L["post_w"], eps, q8)
+            y = mm(silu_mul(mm(x, L["gu"], T == 0), q8), L["down"], T == 0)
+            last = i + 1 == n
+            x = add_rmsnorm(h, y, self.final_w if last else self.layers[i + 1]["in_w"], eps, q8 and not last)
         return x
 
     def _decode_step(self, st):

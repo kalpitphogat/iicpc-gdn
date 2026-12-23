@@ -18,7 +18,7 @@ def prof(name, fn, reps=3):
         torch.cuda.synchronize()
     ev = p.key_averages()
     tot = sum(e.device_time_total for e in ev if e.device_time_total > 0 and e.key and not e.key.startswith("cuda"))
-    print(f"==== {name}: GPU time per rep {tot / reps / 1000:.2f} ms")
+    print(f"==== {name}: kernels {sum(e.count for e in ev if e.device_time_total > 0) // reps} GPU time per rep {tot / reps / 1000:.2f} ms")
     for e in sorted(ev, key=lambda e: -e.device_time_total)[:14]:
         if e.device_time_total > 0:
             print(f"  {e.device_time_total / reps / 1000:8.3f} ms  {100 * e.device_time_total / tot:5.1f}%  x{e.count // reps:<5d} {e.key[:90]}")

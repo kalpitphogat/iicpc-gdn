@@ -26,16 +26,31 @@ class QWeight:
 
 
 @triton.jit
+def store_q8(v, q_ptr, s_ptr, K: tl.constexpr, G: tl.constexpr, row, g, k):
+    """Quantize a tile v [groups, G] of token `row` and store it; g: group indices, k = arange(G)."""
+    s = tl.maximum(tl.max(tl.abs(v), axis=1), 1e-9) / 127.0
+    v = v / s[:, None]
+    tl.store(q_ptr + row * K + g[:, None] * G + k[None, :], tl.where(v >= 0, v + 0.5, v - 0.5).to(tl.int32).to(tl.int8))
+    tl.store(s_ptr + row * (K // G) + g, s)
+
+
+class Q8:
+    """int8 activations [M, K] with scales [M, K / GROUP]."""
+
+    def __init__(self, M, K, device):
+        self.shape = (M, K)
+        self.device = device
+        self.q = torch.empty(M, K, device=device, dtype=torch.int8)
+        self.s = torch.empty(M, K // GROUP, device=device, dtype=torch.float32)
+
+
+@triton.jit
 def _quant_kernel(x_ptr, q_ptr, s_ptr, K: tl.constexpr, G: tl.constexpr, BG: tl.constexpr):
     row = tl.program_id(0).to(tl.int64)
     g = tl.program_id(1) * BG + tl.arange(0, BG)
     k = tl.arange(0, G)
-    off = row * K + g[:, None] * G + k[None, :]
-    x = tl.load(x_ptr + off).to(tl.float32)
-    s = tl.maximum(tl.max(tl.abs(x), axis=1), 1e-9) / 127.0
-    v = x / s[:, None]
-    tl.store(q_ptr + off, tl.where(v >= 0, v + 0.5, v - 0.5).to(tl.int32).to(tl.int8))
-    tl.store(s_ptr + row * (K // G) + g, s)
+    x = tl.load(x_ptr + row * K + g[:, None] * G + k[None, :]).to(tl.float32)
+    store_q8(x, q_ptr, s_ptr, K, G, row, g, k)
 
 
 @triton.jit
@@ -85,19 +100,19 @@ def _gemv_w8(x_ptr, w_ptr, sw_ptr, y_ptr, N, K: tl.constexpr, G: tl.constexpr, B
 
 def quantize(x):
     M, K = x.shape
-    q = torch.empty(M, K, device=x.device, dtype=torch.int8)
-    s = torch.empty(M, K // GROUP, device=x.device, dtype=torch.float32)
-    _quant_kernel[(M, K // GROUP // 4)](x, q, s, K=K, G=GROUP, BG=4, num_warps=4)
-    return q, s
+    y = Q8(M, K, x.device)
+    _quant_kernel[(M, K // GROUP // 4)](x, y.q, y.s, K=K, G=GROUP, BG=4, num_warps=4)
+    return y
 
 
 def matmul(x, W, small):
-    """x [M, K] bf16 times a QWeight -> [M, N] bf16. small: decode (or last-token) products, bf16 activations."""
+    """x [M, K] (bf16, or Q8 when not small) times a QWeight -> [M, N] bf16. small: decode or last-token products."""
     M, N, K = x.shape[0], W.N, W.K
-    y = torch.empty(M, N, device=x.device, dtype=x.dtype)
+    y = torch.empty(M, N, device=x.device, dtype=torch.bfloat16)
     if not small:
-        q, s = quantize(x)
-        _gemm_w8a8[(triton.cdiv(M, 128), triton.cdiv(N, 64))](q, s, W.w, W.s, y, M, N, K=K, G=GROUP, BM=128, BN=64,
+        if not isinstance(x, Q8):
+            x = quantize(x)
+        _gemm_w8a8[(triton.cdiv(M, 128), triton.cdiv(N, 64))](x.q, x.s, W.w, W.s, y, M, N, K=K, G=GROUP, BM=128, BN=64,
                                                               num_warps=4, num_stages=3)
     elif M == 1:
         BN, nw, ns = (16, 4, 3) if N > 65536 else (32, 8, 2)            # launch settings swept on an RTX 4060 Ti
