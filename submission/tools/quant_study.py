@@ -15,7 +15,7 @@ for a in sys.argv[1:]:
     if a.startswith("n="): ROUNDS = int(a[2:])
     elif a.startswith("src="): SRC = a[4:]
     else: specs.append(a)
-torch.cuda.set_per_process_memory_fraction(0.62)      # the GPU is shared: never take all of it
+torch.cuda.set_per_process_memory_fraction(float(os.environ.get("GDNK_MEMFRAC", "0.62")))      # the GPU is shared: never take all of it
 W = load_weights(model_path(), "cuda", torch.bfloat16); dims = load_dims()
 def q(t, g):
     s = t.float(); shp = s.shape; s = s.reshape(*shp[:-1], -1, g) if g else s.unsqueeze(-2)
@@ -75,6 +75,8 @@ def build(spec):
         if "head" in want: bb.head = QW(torch.cat([q(c, want["head"]).half() for c in W["embed_tokens.weight"].split(16384)]), None)
         return bb
     if spec == "real": return G.Backbone(W, dims)
+    if spec == "realhs":                                                       # weight scales stored in fp16
+        import gdnk_quant as Q; Q.SCALE_DT = torch.float16; bb = G.Backbone(W, dims); Q.SCALE_DT = torch.float32; return bb
     if spec == "realfp":                                                       # int8 weights, GDN matrices and state products in fp32 / TF32
         bb = G.Backbone(W, dims); bb.fp = True; return bb
     keep = G.QWeight; G.QWeight = lambda w: w                                  # start from the unquantized weights
@@ -106,7 +108,7 @@ wy = G.gdn_prefill_wy; CUR = [None]
 G.gdn_prefill_wy = lambda *a, **k: wy(*a, mat=torch.float32, dt=tl.float32) if getattr(CUR[0], "fp", False) else wy(*a, **k); st = {s: [0, 0.0, 0] for s in specs}
 # eager decode: fake-quant objects are not worth capturing in a graph
 def dec(bb, ids):
-    bb.st.ids.copy_(ids); DEC[0] = True; l = bb._decode_step(bb.st); DEC[0] = False; return l
+    bb.st.ids.copy_(ids); DEC[0] = True; f = bb.st.pending == G.PERIOD - 1; bb.st.pending = 0 if f else bb.st.pending + 1; l = bb._decode_step(bb.st, f); DEC[0] = False; return l
 B, T, D = 16, 64, 96
 with torch.no_grad():
     for r in range(ROUNDS):

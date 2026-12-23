@@ -216,8 +216,17 @@ def _use_fp16(dev):
     return torch.cuda.get_device_capability(dev) < (8, 0)
 
 
+class DualWeight:
+    """GPUs without bf16 tensor cores: fp16 for cuBLAS GEMMs, int8 for batch-1 decode, which is bound by weight reads."""
+
+    def __init__(self, w):
+        self.h, self.q, self.shape = w.half(), QWeight(w), w.shape
+
+
 def mm(x, W, small=False):
     """x W^T, result in x's dtype. W: int8 QWeight, or a bf16 / fp16 tensor (cuBLAS). small: decode-size products."""
+    if isinstance(W, DualWeight):
+        W = W.q if small and x.shape[0] == 1 else W.h
     if isinstance(W, QWeight):
         return matmul(x, W, small)
     if W.dtype == x.dtype:
@@ -298,8 +307,8 @@ class Backbone:
             for L in self.layers:
                 for k in ("proj", "gu", "down", "out", "o"):
                     if k in L:
-                        L[k] = L[k].half()
-            self.head = self.embed.half()
+                        L[k] = DualWeight(L[k])
+            self.head = DualWeight(self.embed)
         else:
             for L in self.layers:
                 for k in ("proj", "gu", "down", "out", "o"):
@@ -319,10 +328,7 @@ class Backbone:
             M = B
         else:
             y = conv1d_prefill_into(proj, PS, B, T, L["conv_w"], st.conv[i])
-            if self.fp16:
-                o = gdn_prefill_into(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], BB_INTER, BB_H, BB_QK)
-            else:
-                o = gdn_prefill_wy(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], mat=WY_MAT, dt=WY_DT)
+            o = gdn_prefill_wy(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], mat=WY_MAT, dt=WY_DT)
             M = B * T
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
         return mm(yn.view(M, H * D), L["out"], T == 0)

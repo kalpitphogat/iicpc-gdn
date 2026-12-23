@@ -11,6 +11,7 @@ from gdnk_prefill import gdn_prefill_wy
 H, D, C, K = 16, 128, 6144, 4
 CHUNK = 64
 L2_EPS = 1e-6
+SLOT_CFG = dict(conv_decode=(256, 4))            # (channels per program, warps)
 
 
 # ============================================================================ gated_rmsnorm
@@ -107,8 +108,8 @@ def _conv_decode_kernel(x_ptr, st_ptr, w_ptr, y_ptr, XS, CC: tl.constexpr, KK: t
 def conv1d_decode_strided(x, xs, B, conv_state, weight):
     CC, KK = weight.shape
     y = torch.empty(B, CC, device=x.device, dtype=x.dtype)
-    BC = 256
-    _conv_decode_kernel[(triton.cdiv(CC, BC), B)](x, conv_state, weight, y, xs, CC=CC, KK=KK, BC=BC, num_warps=4)
+    BC, nw = SLOT_CFG["conv_decode"]
+    _conv_decode_kernel[(triton.cdiv(CC, BC), B)](x, conv_state, weight, y, xs, CC=CC, KK=KK, BC=BC, num_warps=nw)
     return y
 
 
@@ -450,8 +451,6 @@ def gdn_prefill(qkv, a, b, A_log, dt_bias):
     """qkv [B,T,C] bf16, a/b [B,T,H] bf16, A_log/dt_bias [H] fp32 -> (o [B,T,H,D] bf16, state [B,H,D,D] fp32)."""
     B = qkv.shape[0]
     S = torch.empty(B, H, D, D, device=qkv.device, dtype=torch.float32)
-    if torch.cuda.get_device_capability(qkv.device) >= (8, 0):
-        return gdn_prefill_wy(qkv, a, b, H, A_log, dt_bias, S), S
-    return gdn_prefill_into(qkv, a, b, H, A_log, dt_bias, S), S
+    return gdn_prefill_wy(qkv, a, b, H, A_log, dt_bias, S), S
 
 

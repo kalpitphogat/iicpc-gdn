@@ -9,6 +9,10 @@ import triton
 import triton.language as tl
 
 GROUP = 64
+# Launch settings, swept on an RTX 4060 Ti. gemm: (BM, BN, warps, stages); gemv / few-row gemm: (BN, warps, stages),
+# with separate ones for the LM head (many more rows than the layer weights).
+CFG = dict(gemm=(128, 64, 4, 3), gemv=(32, 8, 2), gemv_head=(16, 4, 3), few=(32, 4, 3), few_head=(32, 4, 3))
+SCALE_DT = torch.float32         # storage of the weight scales; fp16 stores 4096 x scale and halves their traffic
 
 
 class QWeight:
@@ -17,11 +21,13 @@ class QWeight:
     def __init__(self, w):
         self.N, self.K = self.shape = tuple(w.shape)
         self.w = torch.empty(self.N, self.K, device=w.device, dtype=torch.int8)
-        self.s = torch.empty(self.N, self.K // GROUP, device=w.device, dtype=torch.float32)
+        self.mul = 4096.0 if SCALE_DT == torch.float16 else 1.0
+        self.s = torch.empty(self.N, self.K // GROUP, device=w.device, dtype=SCALE_DT)
         for i in range(0, self.N, 16384):                               # in slices, to keep the peak memory low
             g = w[i:i + 16384].float().view(-1, self.K // GROUP, GROUP)
             s = g.abs().amax(-1).clamp_min(1e-9) / 127
-            self.s[i:i + 16384] = s
+            self.s[i:i + 16384] = s * self.mul
+            s = self.s[i:i + 16384].float() / self.mul                  # quantize with the scale as stored
             self.w[i:i + 16384] = (g / s[..., None]).round().clamp(-127, 127).view(-1, self.K).to(torch.int8)
 
 
@@ -54,7 +60,7 @@ def _quant_kernel(x_ptr, q_ptr, s_ptr, K: tl.constexpr, G: tl.constexpr, BG: tl.
 
 
 @triton.jit
-def _gemm_w8a8(x_ptr, sx_ptr, w_ptr, sw_ptr, y_ptr, M, N, K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr,
+def _gemm_w8a8(x_ptr, sx_ptr, w_ptr, sw_ptr, y_ptr, M, N, SM, K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr,
                BN: tl.constexpr):
     m = tl.program_id(0) * BM + tl.arange(0, BM)
     n = tl.program_id(1) * BN + tl.arange(0, BN)
@@ -65,13 +71,13 @@ def _gemm_w8a8(x_ptr, sx_ptr, w_ptr, sw_ptr, y_ptr, M, N, K: tl.constexpr, G: tl
         a = tl.load(x_ptr + m[:, None] * K + g * G + k[None, :], mask=mm[:, None], other=0)
         b = tl.load(w_ptr + n[None, :] * K + g * G + k[:, None], mask=mn[None, :], other=0)
         sa = tl.load(sx_ptr + m * (K // G) + g, mask=mm, other=0.0)
-        sb = tl.load(sw_ptr + n * (K // G) + g, mask=mn, other=0.0)
+        sb = tl.load(sw_ptr + n * (K // G) + g, mask=mn, other=0.0).to(tl.float32)
         acc += tl.dot(a, b, out_dtype=tl.int32).to(tl.float32) * sa[:, None] * sb[None, :]
-    tl.store(y_ptr + m[:, None] * N + n[None, :], acc.to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
+    tl.store(y_ptr + m[:, None] * N + n[None, :], (acc * SM).to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
 
 
 @triton.jit
-def _gemm_w8(x_ptr, w_ptr, sw_ptr, y_ptr, M, N, K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr):
+def _gemm_w8(x_ptr, w_ptr, sw_ptr, y_ptr, M, N, SM, K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr):
     """Few rows, bf16 activations: each program streams BN rows of W once and multiplies them with all rows of x."""
     n = tl.program_id(0) * BN + tl.arange(0, BN)
     m = tl.program_id(1) * BM + tl.arange(0, BM)
@@ -81,12 +87,12 @@ def _gemm_w8(x_ptr, w_ptr, sw_ptr, y_ptr, M, N, K: tl.constexpr, G: tl.constexpr
     for g in range(0, K // G):
         a = tl.load(x_ptr + m[:, None] * K + g * G + k[None, :], mask=mm[:, None], other=0.0)
         b = tl.load(w_ptr + n[None, :].to(tl.int64) * K + g * G + k[:, None], mask=mn[None, :], other=0).to(tl.bfloat16)
-        acc += tl.dot(a, b) * tl.load(sw_ptr + n.to(tl.int64) * (K // G) + g, mask=mn, other=0.0)[None, :]
-    tl.store(y_ptr + m[:, None] * N + n[None, :], acc.to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
+        acc += tl.dot(a, b) * tl.load(sw_ptr + n.to(tl.int64) * (K // G) + g, mask=mn, other=0.0).to(tl.float32)[None, :]
+    tl.store(y_ptr + m[:, None] * N + n[None, :], (acc * SM).to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
 
 
 @triton.jit
-def _gemv_w8(x_ptr, w_ptr, sw_ptr, y_ptr, N, K: tl.constexpr, G: tl.constexpr, BN: tl.constexpr):
+def _gemv_w8(x_ptr, w_ptr, sw_ptr, y_ptr, N, SM, K: tl.constexpr, G: tl.constexpr, BN: tl.constexpr):
     n = (tl.program_id(0) * BN + tl.arange(0, BN)).to(tl.int64)
     k = tl.arange(0, G)
     mn = n < N
@@ -94,8 +100,8 @@ def _gemv_w8(x_ptr, w_ptr, sw_ptr, y_ptr, N, K: tl.constexpr, G: tl.constexpr, B
     for g in range(0, K // G):
         x = tl.load(x_ptr + g * G + k).to(tl.float32)
         w = tl.load(w_ptr + n[:, None] * K + g * G + k[None, :], mask=mn[:, None], other=0).to(tl.float32)
-        acc += tl.sum(w * x[None, :], axis=1) * tl.load(sw_ptr + n * (K // G) + g, mask=mn, other=0.0)
-    tl.store(y_ptr + n, acc.to(tl.bfloat16), mask=mn)
+        acc += tl.sum(w * x[None, :], axis=1) * tl.load(sw_ptr + n * (K // G) + g, mask=mn, other=0.0).to(tl.float32)
+    tl.store(y_ptr + n, (acc * SM).to(tl.bfloat16), mask=mn)
 
 
 def quantize(x):
@@ -112,13 +118,17 @@ def matmul(x, W, small):
     if not small:
         if not isinstance(x, Q8):
             x = quantize(x)
-        _gemm_w8a8[(triton.cdiv(M, 128), triton.cdiv(N, 64))](x.q, x.s, W.w, W.s, y, M, N, K=K, G=GROUP, BM=128, BN=64,
-                                                              num_warps=4, num_stages=3)
-    elif M == 1:
-        BN, nw, ns = (16, 4, 3) if N > 65536 else (32, 8, 2)            # launch settings swept on an RTX 4060 Ti
-        _gemv_w8[(triton.cdiv(N, BN),)](x, W.w, W.s, y, N, K=K, G=GROUP, BN=BN, num_warps=nw, num_stages=ns)
+        BM, BN, nw, ns = CFG["gemm"]
+        _gemm_w8a8[(triton.cdiv(M, BM), triton.cdiv(N, BN))](x.q, x.s, W.w, W.s, y, M, N, 1.0 / W.mul, K=K, G=GROUP,
+                                                             BM=BM, BN=BN, num_warps=nw, num_stages=ns)
+        return y
+    head = N > 65536
+    if M == 1:
+        BN, nw, ns = CFG["gemv_head" if head else "gemv"]
+        _gemv_w8[(triton.cdiv(N, BN),)](x, W.w, W.s, y, N, 1.0 / W.mul, K=K, G=GROUP, BN=BN, num_warps=nw, num_stages=ns)
     else:
         BM = 16 if M <= 16 else 32
-        _gemm_w8[(triton.cdiv(N, 32), triton.cdiv(M, BM))](x, W.w, W.s, y, M, N, K=K, G=GROUP, BM=BM, BN=32,
-                                                           num_warps=4, num_stages=3)
+        BN, nw, ns = CFG["few_head" if head else "few"]
+        _gemm_w8[(triton.cdiv(N, BN), triton.cdiv(M, BM))](x, W.w, W.s, y, M, N, 1.0 / W.mul, K=K, G=GROUP, BM=BM,
+                                                           BN=BN, num_warps=nw, num_stages=ns)
     return y

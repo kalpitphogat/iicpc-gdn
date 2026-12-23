@@ -5,3 +5,5 @@ __pycache__/
 dist/
 results/*_stress.txt
 submission/score.json
+.config
+results/night-*/logs/

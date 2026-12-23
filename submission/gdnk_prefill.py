@@ -1,4 +1,4 @@
-"""gdn_prefill for GPUs with bf16 / TF32 tensor cores: two kernels, no stored u, w, scaled q / k or chunk states.
+"""gdn_prefill in two kernels: no stored u, w, scaled q / k or chunk states.
 
 With T = (I + tril(A, -1))^-1 the chunkwise (WY) form can be written on the raw inputs, S being the chunk's start state:
     X  = beta (v - e^gc k S),   v' = T X,   o = e^gc q S + attn v',   S <- e^gc_last S + (e^(gc_last - gc) k)^T v'
@@ -112,13 +112,14 @@ def _wy_scan(qkv_ptr, t_ptr, at_ptr, f_ptr, cd_ptr, o_ptr, s_ptr, T, NC,
     tl.store(s_ptr + bh.to(tl.int64) * DD * DD + d[:, None] * DD + vd[None, :], S)
 
 
-CFG = dict(BT=32, BV=32, pw=2, sw=4, ss=3)              # swept on an RTX 4060 Ti
+CFG = {True: dict(BT=32, BV=32, pw=2, sw=4, ss=3),       # Ampere and newer (swept on an RTX 4060 Ti)
+       False: dict(BT=16, BV=16, pw=4, sw=4, ss=1)}      # older GPUs (swept on a Tesla T4)
 
 
 def gdn_prefill_wy(qkv, a, b, ab_stride, A_log, dt_bias, S, mat=torch.bfloat16, dt=tl.bfloat16, cfg=None):
     """qkv [B, T, C] bf16 contiguous; a, b: B*T rows of stride ab_stride. Writes the final state into S, returns o.
     mat: storage type of T and attn; dt: operand type of the products with the state (bf16, or fp32 for TF32)."""
-    c = {**CFG, **(cfg or {})}
+    c = {**CFG[torch.cuda.get_device_capability(qkv.device) >= (8, 0)], **(cfg or {})}
     B, T, _ = qkv.shape
     BT, dev = c["BT"], qkv.device
     NC = triton.cdiv(T, BT)
