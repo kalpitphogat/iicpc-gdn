@@ -9,7 +9,7 @@
 <ul>
 <li>The grid is <code>(6144 / 256, B)</code> with 4 warps. Each program owns 256 channels of one sequence and loads its state as one <b>[256, 4] tile</b> (8 contiguous bytes per channel).</li>
 <li><b>Shift without a copy:</b> the program reads <code>state[c, j+1]</code> for j &lt; 3 and takes x for j = 3, then writes the result back over the same tile. Each (b, c) belongs to exactly one program, and all reads come before the store, so the in-place update is safe.</li>
-<li>The new state, the 4-tap dot product and SiLU are fused into a single launch. The baseline uses <code>torch.cat</code>, <code>copy_</code>, a multiply, a sum and SiLU: 5 or more kernels and an extra state round trip.</li>
+<li>The new state, the 4-tap dot product and SiLU are fused into a single launch. The baseline uses <code>torch.cat</code>, <code>copy_</code>, a multiply, a sum and SiLU: 7 kernels and an extra state round trip.</li>
 </ul>
 
 <h2>Data movement and precision</h2>
@@ -24,7 +24,7 @@
 <p class="note">Geometric mean: 4.44x on the RTX 4060 Ti, 6.18x on the T4.</p>
 
 <h2>What limits it now</h2>
-<p>At B = 1 and B = 32 the time is essentially the cost of one kernel launch (about 4 &micro;s); the data is only 0.07&ndash;2 MB. At B = 256 the kernel moves 25 MB, so it is limited by memory bandwidth. Inside the backbone the call is part of the decode CUDA graph, which removes its launch cost.</p>
+<p>At B = 1 and B = 32 the time is essentially the cost of one kernel launch (about 4 &micro;s); the data is only 0.07&ndash;2 MB. At B = 256 the kernel moves 25 MB, so it is limited by memory bandwidth. Inside the backbone the call is part of the decode CUDA graph, which removes most of its launch cost.</p>
 
 <h2>Existing code used</h2>
 <p>The approach (one program per block of channels: shift, append, then SiLU of the dot product) is the same as the handout's example <code>examples/triton_conv_decode</code>. Our own changes are three. First, the state is loaded and stored as one [256, 4] tile rather than as 4 separate per-tap accesses. Second, there is a strided-input variant for the backbone. Third, the block size is different (256 instead of 1024). No other code is used.</p>

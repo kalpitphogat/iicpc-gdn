@@ -2,7 +2,7 @@
 
 Prefill runs eagerly. Decode for one (batch, max_len) shape is recorded once as a CUDA graph over fixed buffers
 (token ids, conv/ssm states, KV cache, a device-side position counter) and replayed for every later step, so the
-~600 kernel launches of a decode step cost one graph launch. Attention reads the current length from the device
+244 kernel launches of a decode step cost one graph launch. Attention reads the current length from the device
 counter, so the same graph serves every step. Rounding to bf16 happens at the same points as in the base model.
 """
 import torch
@@ -170,16 +170,9 @@ ATTN_CH = 64          # keys per split in decode attention
 # (top-1 98.9% vs 98.7% in bf16); the chunk-start states and qd, kd, attn are bf16.
 BB_INTER, BB_H, BB_QK = torch.float32, torch.bfloat16, torch.bfloat16
 
-# GEMMs and prefill attention in fp16 on GPUs without bf16 tensor cores (compute capability < 8.0, e.g. the T4):
-# there cuBLAS bf16 GEMMs and SDPA fall back to slow paths, while fp16 has tensor cores. Inputs to every GEMM are
-# normalized activations, far inside the fp16 range; outputs are converted back to bf16. "auto" / "on" / "off".
-import os as _os
-FP16_MODE = _os.environ.get("GDNK_FP16", "auto")
-
-
+# GEMMs and prefill attention run in fp16 on GPUs without bf16 tensor cores (compute capability < 8.0, e.g. the T4):
+# there cuBLAS bf16 GEMMs and SDPA fall back to slow paths, while fp16 has tensor cores. Results return to bf16.
 def _use_fp16(dev):
-    if FP16_MODE in ("on", "off"):
-        return FP16_MODE == "on"
     return torch.cuda.get_device_capability(dev) < (8, 0)
 
 

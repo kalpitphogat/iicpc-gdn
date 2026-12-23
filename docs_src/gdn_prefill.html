@@ -15,17 +15,17 @@
 <h2>Data movement and precision</h2>
 <ul>
 <li>Dots use tensor cores with TF32 or bf16 inputs and fp32 accumulation. The 16&times;16 diagonal solves, the decays and the softplus are computed in fp32.</li>
-<li>Intermediates between kernels (u, w, qd, kd, attn and the chunk states) are stored in bf16, halving their memory traffic; fp32 copies are kept only for the in-chunk solve. The final state is computed and returned in fp32. The worst relative L2 error is 4.3e-3 for o and 3.5e-3 for the state (limits 1.5e-2 and 1.5e-2), measured on real activations.</li>
+<li>Intermediates between kernels (u, w, qd, kd, attn and the chunk states) are stored in bf16, halving their memory traffic; fp32 copies are kept only for the in-chunk solve. The final state is computed and returned in fp32. The worst relative L2 error is 4.3e-3 for o and 3.6e-3 for the state (limits 1.5e-2 and 1.5e-2), measured on real activations.</li>
 <li>The input qkv is read straight from the [B,T,C] layout, with no transposes or padding copies; the mask handles a partial last chunk.</li>
 </ul>
 
 <h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
 <table><tr><th>B &times; T</th><th>baseline ms</th><th>ours ms</th><th>speedup</th><th>Tesla T4 speedup</th></tr><tr><td>1 &times; 4096</td><td>12.392</td><td>1.683</td><td>7.36x</td><td>2.06x</td></tr><tr><td>4 &times; 2048</td><td>22.397</td><td>3.286</td><td>6.82x</td><td>1.92x</td></tr><tr><td>1 &times; 16384</td><td>51.210</td><td>6.425</td><td>7.97x</td><td>2.14x</td></tr></table>
 <p class="note">Geometric mean: 7.37x on the RTX 4060 Ti, 2.03x on the T4.</p>
-<p class="note">On the same GPU and inputs, this is faster than flash-linear-attention's <code>chunk_gated_delta_rule</code> (6.4 ms vs 7.5 ms at 1&times;16384) with a lower error (o 3.5e-3 vs 4.3e-3 against the fp32 reference).</p>
+<p class="note">On the same GPU and inputs, this is faster than flash-linear-attention's <code>chunk_gated_delta_rule</code> (6.4 ms vs 7.6 ms at 1&times;16384) with a lower error (o 3.5e-3 vs 4.3e-3 against the fp32 reference).</p>
 
 <h2>What limits it now</h2>
-<p>Stage 1 accounts for about half of the time: the row-by-row diagonal solves are serial work. Stage 2 is serial over chunks, so at B = 1 only 128 programs run per chunk. <b>On a T4</b> (no bf16/TF32 tensor cores), Triton's dots run on the fp32 units. On such GPUs, <code>k k<sup>T</sup></code> and <code>q k<sup>T</sup></code> of stage 1 and all of stage 3 run as batched cuBLAS fp16 GEMMs on the tensor cores (inputs are normalized or decayed and bounded; fp32 accumulation), and the launch settings use 8 warps. That gives 2.0x there.</p>
+<p>Stage 1 accounts for about half of the time: the row-by-row diagonal solves are serial work. Stage 2 is serial over chunks, so at B = 1 only 128 programs run per chunk. <b>On a T4</b> (no bf16/TF32 tensor cores), Triton's dots run on the fp32 units. On such GPUs, <code>k k<sup>T</sup></code> and <code>q k<sup>T</sup></code> of stage 1 and all of stage 3 run as batched cuBLAS fp16 GEMMs on the tensor cores (the largest state or v' value on real text is 19, far inside the fp16 range), and the launch settings use 8 warps. That gives 2.0x there.</p>
 
 <h2>Existing work used</h2>
 <p>The chunkwise WY / UT algorithm is from Yang, Kautz and Hatamizadeh, <i>Gated Delta Networks</i> (ICLR 2025), as in the reference. Splitting the work into a sequential state pass and a parallel output pass follows the design of flash-linear-attention (its <code>chunk_fwd_h</code> and <code>chunk_fwd_o</code>). <b>No fla code is used:</b> all kernels, including the block forward substitution, the fused preparation and the strided inputs, are our own Triton code.</p>

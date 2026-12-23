@@ -24,7 +24,7 @@
 <p class="note">Geometric mean: 26.37x on the RTX 4060 Ti, 24.93x on the T4.</p>
 
 <h2>What limits it now</h2>
-<p>Memory bandwidth. At 1 &times; 16384 the kernel must move 403 MB, which takes at least 1.40 ms at 288 GB/s; it runs in 1.65 ms (85% of peak bandwidth). A sweep of tile sizes and warp counts found no setting more than 1% faster.</p>
+<p>Memory bandwidth. At 1 &times; 16384 the kernel must move 403 MB, which takes at least 1.40 ms at 288 GB/s; it runs in 1.65 ms (85% of peak bandwidth).</p>
 
 <h2>Existing code used</h2>
 <p>None. The kernel is our own Triton code.</p>

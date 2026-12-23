@@ -49,12 +49,12 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 
 <div class="s"><h2>Where the time was, and the plan</h2>
 <div class="cols"><div>
-<ul><li>The baseline is the paper written directly in PyTorch: fp32, unfused, and about 600 eager launches per decode step.</li>
+<ul><li>The baseline is the paper written directly in PyTorch: fp32, unfused, and 1,861 kernel launches per decode step.</li>
 <li><b>Kernels:</b> fuse each one into a single pass, keep the math in fp32 registers, and touch memory once.</li>
 <li><b>gdn_prefill:</b> the only compute-heavy kernel. The chunked WY form maps onto tensor cores.</li>
 <li><b>Backbone:</b> merge GEMMs, fuse the norms and activations, and replay decode as one CUDA graph.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Guiding rule</b></p><p>Measure the floor first: bytes moved &divide; bandwidth, and FLOPs &divide; tensor-core peak. Then close the gap to it.</p>
-<p>Most of our kernels now run at 85&ndash;90% of the memory-bandwidth floor.</p></div></div>
+<p>Our three large memory-bound kernels now run at 85&ndash;90% of the memory-bandwidth floor.</p></div></div>
 <div class="foot"><span></span><span>3</span></div></div>
 
 <div class="s"><h2>gdn_prefill: chunked delta rule in three kernels</h2>
@@ -64,7 +64,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <ul><li><b>Stable in-chunk solve:</b> 16&times;16 diagonal blocks are inverted in fp32 registers, and the off-diagonal blocks use tensor-core dots.</li>
 <li><b>Short sequential path:</b> only the state recurrence is sequential. The output for every chunk is computed in parallel afterwards.</li>
 <li><b>Memory traffic:</b> intermediates are stored in bf16 (half the traffic), and the final state is fp32.</li>
-<li><b>Result:</b> 7.4x over the baseline. It is faster than flash-linear-attention (6.4 vs 7.5 ms at 1&times;16384) with a lower error (3.5e-3 vs 4.3e-3).</li></ul>
+<li><b>Result:</b> 7.4x over the baseline. It is faster than flash-linear-attention (6.4 vs 7.6 ms at 1&times;16384) with a lower error (3.5e-3 vs 4.3e-3).</li></ul>
 <div class="foot"><span>Algorithm: Yang et al., Gated Delta Networks (ICLR 2025). The state/output split follows fla's design; the code is our own.</span><span>4</span></div></div>
 
 <div class="s"><h2>The memory-bound kernels</h2>
@@ -79,7 +79,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 
 <div class="s"><h2>Backbone: fewer, bigger, fused operations</h2>
 <div class="cols"><div>
-<ul><li><b>Merged GEMMs:</b> <code>qkv|z|b|a</code>, <code>gate|up</code> and <code>q|k|v</code>, so 3 GEMMs per layer.</li>
+<ul><li><b>Merged GEMMs:</b> <code>qkv|z|b|a</code>, <code>gate|up</code> and <code>q|k|v</code>, so 4 GEMMs per layer.</li>
 <li><b>Fused add + RMSNorm:</b> chained from each layer into the next.</li>
 <li><b>Fused silu(gate)&middot;up.</b></li>
 <li><b>Attention prep:</b> q/k norm, partial RoPE and the KV-cache write in one kernel.</li>
@@ -87,7 +87,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <div class="box"><p style="margin-top:0"><b>Decode = one CUDA graph</b></p>
 <ul><li>Fixed buffers per (batch, max_len): states, KV cache, ids and a device-side position counter.</li>
 <li>The first step runs eagerly and is recorded; every later step is <code>graph.replay()</code>.</li>
-<li>About 600 launches become one, and attention reads the current length from the GPU.</li></ul></div></div>
+<li>The step's 244 kernels need one launch call, and attention reads the current length from the GPU.</li></ul></div></div>
 <div class="foot"><span>Prefill runs in groups of at most 16k tokens, so memory stays bounded up to 64 &times; 4096</span><span>6</span></div></div>
 
 <div class="s"><h2>End-to-end results</h2>
@@ -106,7 +106,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <li><b>Precision chosen per tensor:</b> only u and w of the in-chunk solve need fp32 inside the backbone. Keeping them in fp32 gives 98.9% top-1 against 98.7% with them in bf16; the other intermediates are bf16.</li>
 <li><b>Tested at the size limits:</b> 256 decode steps from a 1-token prompt, odd lengths 63/64/65, and batch 64 against the base model.</li>
 <li><b>Rules:</b> no global PyTorch or CUDA flags are changed, no results are cached, and nothing is specialized to the inputs. All work runs on the current stream.</li>
-<li><b>Rejected:</b> int8 weights (97.96% top-1) were too close to the 98% limit to be safe.</li></ul>
+<li><b>Rejected:</b> int8 weights (97.96% top-1) fell below the 98% limit in our test.</li></ul>
 <div class="foot"><span></span><span>8</span></div></div>
 
 <div class="s"><h2>What is ours, and what we used</h2>
