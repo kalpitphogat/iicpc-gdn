@@ -1,0 +1,109 @@
+"""int8 weight quantization for the backbone's matrix products (compute capability >= 8.0).
+
+Weights: symmetric int8 with one fp32 scale per output row and group of 64 input columns. Prefill also quantizes the
+activations to int8 (one scale per token and group of 64) and runs int8 tensor-core dots with int32 accumulation per
+group. Decode keeps bf16 activations: an int8 value is exact in bf16, so only the weights are approximated there.
+"""
+import torch
+import triton
+import triton.language as tl
+
+GROUP = 64
+
+
+class QWeight:
+    """[N, K] weight as int8 plus scales [N, K / GROUP]."""
+
+    def __init__(self, w):
+        self.N, self.K = self.shape = tuple(w.shape)
+        self.w = torch.empty(self.N, self.K, device=w.device, dtype=torch.int8)
+        self.s = torch.empty(self.N, self.K // GROUP, device=w.device, dtype=torch.float32)
+        for i in range(0, self.N, 16384):                               # in slices, to keep the peak memory low
+            g = w[i:i + 16384].float().view(-1, self.K // GROUP, GROUP)
+            s = g.abs().amax(-1).clamp_min(1e-9) / 127
+            self.s[i:i + 16384] = s
+            self.w[i:i + 16384] = (g / s[..., None]).round().clamp(-127, 127).view(-1, self.K).to(torch.int8)
+
+
+@triton.jit
+def _quant_kernel(x_ptr, q_ptr, s_ptr, K: tl.constexpr, G: tl.constexpr, BG: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    g = tl.program_id(1) * BG + tl.arange(0, BG)
+    k = tl.arange(0, G)
+    off = row * K + g[:, None] * G + k[None, :]
+    x = tl.load(x_ptr + off).to(tl.float32)
+    s = tl.maximum(tl.max(tl.abs(x), axis=1), 1e-9) / 127.0
+    v = x / s[:, None]
+    tl.store(q_ptr + off, tl.where(v >= 0, v + 0.5, v - 0.5).to(tl.int32).to(tl.int8))
+    tl.store(s_ptr + row * (K // G) + g, s)
+
+
+@triton.jit
+def _gemm_w8a8(x_ptr, sx_ptr, w_ptr, sw_ptr, y_ptr, M, N, K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr,
+               BN: tl.constexpr):
+    m = tl.program_id(0) * BM + tl.arange(0, BM)
+    n = tl.program_id(1) * BN + tl.arange(0, BN)
+    k = tl.arange(0, G)
+    mm, mn = m < M, n < N
+    acc = tl.zeros((BM, BN), dtype=tl.float32)
+    for g in range(0, K // G):
+        a = tl.load(x_ptr + m[:, None] * K + g * G + k[None, :], mask=mm[:, None], other=0)
+        b = tl.load(w_ptr + n[None, :] * K + g * G + k[:, None], mask=mn[None, :], other=0)
+        sa = tl.load(sx_ptr + m * (K // G) + g, mask=mm, other=0.0)
+        sb = tl.load(sw_ptr + n * (K // G) + g, mask=mn, other=0.0)
+        acc += tl.dot(a, b, out_dtype=tl.int32).to(tl.float32) * sa[:, None] * sb[None, :]
+    tl.store(y_ptr + m[:, None] * N + n[None, :], acc.to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
+
+
+@triton.jit
+def _gemm_w8(x_ptr, w_ptr, sw_ptr, y_ptr, M, N, K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr):
+    """Few rows, bf16 activations: each program streams BN rows of W once and multiplies them with all rows of x."""
+    n = tl.program_id(0) * BN + tl.arange(0, BN)
+    m = tl.program_id(1) * BM + tl.arange(0, BM)
+    k = tl.arange(0, G)
+    mm, mn = m < M, n < N
+    acc = tl.zeros((BM, BN), dtype=tl.float32)
+    for g in range(0, K // G):
+        a = tl.load(x_ptr + m[:, None] * K + g * G + k[None, :], mask=mm[:, None], other=0.0)
+        b = tl.load(w_ptr + n[None, :].to(tl.int64) * K + g * G + k[:, None], mask=mn[None, :], other=0).to(tl.bfloat16)
+        acc += tl.dot(a, b) * tl.load(sw_ptr + n.to(tl.int64) * (K // G) + g, mask=mn, other=0.0)[None, :]
+    tl.store(y_ptr + m[:, None] * N + n[None, :], acc.to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
+
+
+@triton.jit
+def _gemv_w8(x_ptr, w_ptr, sw_ptr, y_ptr, N, K: tl.constexpr, G: tl.constexpr, BN: tl.constexpr):
+    n = (tl.program_id(0) * BN + tl.arange(0, BN)).to(tl.int64)
+    k = tl.arange(0, G)
+    mn = n < N
+    acc = tl.zeros((BN,), dtype=tl.float32)
+    for g in range(0, K // G):
+        x = tl.load(x_ptr + g * G + k).to(tl.float32)
+        w = tl.load(w_ptr + n[:, None] * K + g * G + k[None, :], mask=mn[:, None], other=0).to(tl.float32)
+        acc += tl.sum(w * x[None, :], axis=1) * tl.load(sw_ptr + n * (K // G) + g, mask=mn, other=0.0)
+    tl.store(y_ptr + n, acc.to(tl.bfloat16), mask=mn)
+
+
+def quantize(x):
+    M, K = x.shape
+    q = torch.empty(M, K, device=x.device, dtype=torch.int8)
+    s = torch.empty(M, K // GROUP, device=x.device, dtype=torch.float32)
+    _quant_kernel[(M, K // GROUP // 4)](x, q, s, K=K, G=GROUP, BG=4, num_warps=4)
+    return q, s
+
+
+def matmul(x, W, small):
+    """x [M, K] bf16 times a QWeight -> [M, N] bf16. small: decode (or last-token) products, bf16 activations."""
+    M, N, K = x.shape[0], W.N, W.K
+    y = torch.empty(M, N, device=x.device, dtype=x.dtype)
+    if not small:
+        q, s = quantize(x)
+        _gemm_w8a8[(triton.cdiv(M, 128), triton.cdiv(N, 64))](q, s, W.w, W.s, y, M, N, K=K, G=GROUP, BM=128, BN=64,
+                                                              num_warps=4, num_stages=3)
+    elif M == 1:
+        BN, nw, ns = (16, 4, 3) if N > 65536 else (32, 8, 2)            # launch settings swept on an RTX 4060 Ti
+        _gemv_w8[(triton.cdiv(N, BN),)](x, W.w, W.s, y, N, K=K, G=GROUP, BN=BN, num_warps=nw, num_stages=ns)
+    else:
+        BM = 16 if M <= 16 else 32
+        _gemm_w8[(triton.cdiv(N, 32), triton.cdiv(M, BM))](x, W.w, W.s, y, M, N, K=K, G=GROUP, BM=BM, BN=32,
+                                                           num_warps=4, num_stages=3)
+    return y

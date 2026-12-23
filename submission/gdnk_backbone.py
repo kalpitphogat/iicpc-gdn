@@ -12,6 +12,7 @@ import triton.language as tl
 
 from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided,
                           gdn_decode_strided, gdn_prefill_into)
+from gdnk_quant import QWeight, matmul
 
 
 # ============================================================================ fused elementwise kernels
@@ -176,8 +177,10 @@ def _use_fp16(dev):
     return torch.cuda.get_device_capability(dev) < (8, 0)
 
 
-def mm(x, W):
-    """F.linear in W's dtype (bf16, or fp16 on pre-Ampere GPUs); result in x's dtype."""
+def mm(x, W, small=False):
+    """x W^T, result in x's dtype. W: int8 QWeight, or a bf16 / fp16 tensor (cuBLAS). small: decode-size products."""
+    if isinstance(W, QWeight):
+        return matmul(x, W, small)
     if W.dtype == x.dtype:
         return F.linear(x, W)
     return F.linear(x.to(W.dtype), W).to(x.dtype)
@@ -256,12 +259,18 @@ class Backbone:
                     if k in L:
                         L[k] = L[k].half()
             self.head = self.embed.half()
+        else:
+            for L in self.layers:
+                for k in ("proj", "gu", "down", "out", "o"):
+                    if k in L:
+                        L[k] = QWeight(L[k])
+            self.head = QWeight(self.embed)
         self.st = None
 
     # ------------------------------------------------------------------ mixers
     def _gdn(self, i, L, x, st, B, T):
         PS = L["proj"].shape[0]
-        proj = mm(x, L["proj"])                                   # [B*T, C + 2048 + 16 + 16]
+        proj = mm(x, L["proj"], T == 0)                                   # [B*T, C + 2048 + 16 + 16]
         a, b = proj[:, self.a_off:], proj[:, self.b_off:]
         if T == 0:                                                      # decode
             y = conv1d_decode_strided(proj, PS, B, st.conv[i], L["conv_w"])
@@ -272,13 +281,13 @@ class Backbone:
             o = gdn_prefill_into(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], BB_INTER, BB_H, BB_QK)
             M = B * T
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
-        return mm(yn.view(M, H * D), L["out"])
+        return mm(yn.view(M, H * D), L["out"], T == 0)
 
     def _attn(self, i, L, x, st, B, T):
         d = self.d
         NH, NKV, HD = d.n_heads, d.n_kv_heads, d.head_dim
         PS = L["proj"].shape[0]
-        proj = mm(x, L["proj"])                                   # [M, NH*2*HD + 2*NKV*HD]
+        proj = mm(x, L["proj"], T == 0)                                   # [M, NH*2*HD + 2*NKV*HD]
         M = proj.shape[0]
         q = torch.empty(M, NH, HD, device=x.device, dtype=x.dtype)
         _attn_prep_kernel[(M, NH + NKV)](proj, PS, L["qn"], L["kn"], self.inv_freq, st.pos, q, st.kc[i], st.vc[i],
@@ -297,7 +306,7 @@ class Backbone:
             out = out.to(x.dtype)
             gate = proj[:, :NH * 2 * HD].unflatten(1, (NH, 2 * HD))[:, :, HD:]
             o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).reshape(M, NH * HD)
-        return mm(o, L["o"])
+        return mm(o, L["o"], T == 0)
 
     def _layers(self, h, st, B, T):
         eps = self.d.eps
@@ -306,14 +315,14 @@ class Backbone:
         for i, L in enumerate(self.layers):
             y = self._gdn(i, L, x, st, B, T) if L["gdn"] else self._attn(i, L, x, st, B, T)
             x = add_rmsnorm(h, y, L["post_w"], eps)
-            y = mm(silu_mul(mm(x, L["gu"])), L["down"])
+            y = mm(silu_mul(mm(x, L["gu"], T == 0)), L["down"], T == 0)
             x = add_rmsnorm(h, y, self.layers[i + 1]["in_w"] if i + 1 < n else self.final_w, eps)
         return x
 
     def _decode_step(self, st):
         h = F.embedding(st.ids, self.embed)
         x = self._layers(h, st, st.B, 0)
-        logits = mm(x, self.head)
+        logits = mm(x, self.head, True)
         st.pos.add_(1)
         return logits
 
@@ -335,7 +344,7 @@ class Backbone:
             sv = st if (b0, b1) == (0, B) else _StateView(st, b0, b1)
             h = F.embedding(input_ids[b0:b1].reshape(-1), self.embed)
             x = self._layers(h, sv, b1 - b0, T)
-            out.append(mm(x.view(b1 - b0, T, -1)[:, -1].contiguous(), self.head))
+            out.append(mm(x.view(b1 - b0, T, -1)[:, -1].contiguous(), self.head, True))
         st.pos.fill_(T)
         return out[0] if len(out) == 1 else torch.cat(out)
 

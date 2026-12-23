@@ -1,0 +1,23 @@
+{
+  "submission": "/dev/shm/.k.GiDpJ6jaMG/sub",
+  "kernels_provided": [
+    "conv1d_prefill",
+    "conv1d_decode",
+    "gdn_prefill",
+    "gdn_decode",
+    "gated_rmsnorm"
+  ],
+  "own_backbone": true,
+  "gpu": "NVIDIA GeForce RTX 4060 Ti",
+  "e2e": {
+    "correctness": {
+      "passed": false,
+      "error": "CompilationError: at 3:8:\ndef _quant_kernel(x_ptr, q_ptr, s_ptr, K: tl.constexpr, G: tl.constexpr):\n    row = tl.program_id(0).to(tl.int64)\n    g = tl.arange(0, K // G)\n        ^\narange's range must be a power of 2"
+    },
+    "timing": [],
+    "speedup": 0.0,
+    "test_set": "data/dev_test_set.json",
+    "shared_weights": true
+  },
+  "wall_seconds": 7.2
+}
