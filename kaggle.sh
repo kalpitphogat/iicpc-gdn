@@ -7,6 +7,8 @@ set -uo pipefail
 cd "$(dirname "$0")"
 export KAGGLE_API_TOKEN=$(cat ~/.kaggle/access_token)
 CMD=${1:?command}
+fetch() { mkdir -p "$1"; python3 -m kaggle kernels status kalpitphogat/iicpc-gdn-t4 2>&1 | tail -1; python3 -m kaggle kernels output kalpitphogat/iicpc-gdn-t4 -p "$1" >/dev/null 2>&1; ls "$1"; }
+[ "$CMD" = fetch ] && { fetch results/kaggle-$(date +%Y%m%d-%H%M%S); exit 0; }
 TS=$(date +%Y%m%d-%H%M%S)
 K=$(mktemp -d "${TMPDIR:-/tmp}/kgl.XXXXXX")
 trap 'rm -rf "$K"' EXIT
@@ -38,6 +40,7 @@ json.dump({"id": "kalpitphogat/iicpc-gdn-t4", "title": "iicpc-gdn-t4", "code_fil
 PY
 python3 -m kaggle kernels push -p "$K" --accelerator NvidiaTeslaT4 2>&1 | tail -2
 echo "waiting for the Kaggle run ..."
+[ "${2:-}" = nowait ] && { echo "pushed; fetch later with ./kaggle.sh fetch"; exit 0; }
 for i in $(seq 1 240); do
   sleep 30
   S=$(python3 -m kaggle kernels status kalpitphogat/iicpc-gdn-t4 2>&1 | tail -1)
