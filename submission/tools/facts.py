@@ -29,7 +29,7 @@ ids = torch.tensor([toks[:1024]], device=dev)
 base, mine = SlotBackbone(W, dims, baseline_slots()), G.Backbone(W, dims)
 with torch.no_grad():
     base.prefill(ids, 1100); mine.prefill(ids, 1100); nx = ids[:, 0]; mine.decode(nx)
-    print("KERNELS decode step: baseline", kernels(lambda: base.decode(nx))[0], " ours", kernels(lambda: mine.st.graph.replay())[0], flush=True)
+    print("KERNELS decode step: baseline", kernels(lambda: base.decode(nx))[0], " ours", kernels(lambda: mine.st.graphs[False][0].replay())[0], flush=True)
     n, d = kernels(lambda: mine.prefill(ids.repeat(1, 4), 4096)); tot = sum(v[1] for v in d.values())
     print(f"PREFILL 1x4096 {tot:.1f} ms: gemm {100 * sum(v[1] for k, v in d.items() if 'gemm' in k.lower()) / tot:.0f}%  gdn_prefill {100 * sum(v[1] for k, v in d.items() if '_gdn_chunk' in k) / tot:.0f}%", flush=True)
     names = {id(L[k]): k for L in mine.layers for k in ("proj", "gu", "down", "out", "o") if k in L}; names[id(mine.head)] = "head"

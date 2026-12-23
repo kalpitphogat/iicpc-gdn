@@ -37,8 +37,8 @@ def case(B, T, D, check_rows):
 
 import sys as _s
 which = _s.argv[1] if len(_s.argv) > 1 else "small"
-if which in ("small", "all"):
+if which in ("small", "all", "a"):
     case(1, 1, 257, [0]); case(3, 63, 5, [0, 2]); case(3, 64, 5, [1]); case(3, 65, 5, [2]); case(64, 1, 4, [0, 63])
     case(64, 1024, 3, [0, 63]); case(32, 2048, 3, [5])
-if which in ("big", "all"):
+if which in ("big", "all", "b"):
     case(64, 4096, 3, [0, 37, 63])
