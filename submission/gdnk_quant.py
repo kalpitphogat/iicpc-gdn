@@ -1,6 +1,6 @@
 """int8 weight quantization for the backbone's matrix products (compute capability >= 8.0).
 
-Weights: symmetric int8 with one fp32 scale per output row and group of 64 input columns. Prefill also quantizes the
+Weights: symmetric int8 with one fp16 scale per output row and group of 64 input columns. Prefill also quantizes the
 activations to int8 (one scale per token and group of 64) and runs int8 tensor-core dots with int32 accumulation per
 group. Decode keeps bf16 activations: an int8 value is exact in bf16, so only the weights are approximated there.
 """
@@ -11,8 +11,8 @@ import triton.language as tl
 GROUP = 64
 # Launch settings, swept on an RTX 4060 Ti. gemm: (BM, BN, warps, stages); gemv / few-row gemm: (BN, warps, stages),
 # with separate ones for the LM head (many more rows than the layer weights).
-CFG = dict(gemm=(128, 64, 4, 3), gemv=(32, 8, 2), gemv_head=(16, 4, 3), few=(32, 4, 3), few_head=(32, 4, 3))
-SCALE_DT = torch.float32         # storage of the weight scales; fp16 stores 4096 x scale and halves their traffic
+CFG = dict(gemm=(128, 128, 4, 3), gemv=(32, 8, 2), gemv_head=(8, 4, 1), few=(16, 2, 4), few_head=(16, 2, 3))
+SCALE_DT = torch.float16         # storage of the weight scales (as 4096 x scale, which keeps them in fp16's normal range)
 
 
 class QWeight:

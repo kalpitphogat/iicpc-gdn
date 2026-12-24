@@ -9,7 +9,7 @@ if os.fork(): os._exit(0)
 os.umask(0o077); os.chdir("/")
 fd = os.open(D + "/driver.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND); nul = os.open("/dev/null", os.O_RDONLY); os.dup2(nul, 0); os.dup2(fd, 1); os.dup2(fd, 2)
 T0 = time.time(); END = T0 + HOURS * 3600; FALLBACK = END - 2.5 * 3600
-KEEP = re.compile(r"^(TUNE|FUZZ|QUANT|\[e2e\]|\[\w+\] +(correctness|[0-9x]+:)|\w+ +correct +|\w+ +FAILED|end-to-end)")
+KEEP = re.compile(r"^(TUNE|FUZZ|QUANT|KERNELS|PREFILL|\[e2e\]|\[\w+\] +(correctness|[0-9x]+:)|\w+ +correct +|\w+ +FAILED|end-to-end)")
 open(D + "/pid", "w").write(str(os.getpid()))
 def log(*a): print(time.strftime("%m-%d %H:%M:%S"), *a, flush=True)
 def q(*a): return subprocess.run(["nvidia-smi", *a, "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()
@@ -64,6 +64,7 @@ S = SMOKE; J = [
     ("acc_eval", "share", ["tools/quant_study.py", "n=22", "src=eval", "real"], 1800), ("acc_halfscale", "share", ["tools/quant_study.py", "n=22", "src=wiki", "realhs"], 1800), ("acc_code", "share", ["tools/quant_study.py", "n=22", "src=code", "real"], 1800),
     ("fuzz_2", "share", ["tools/night_fuzz.py", "3600", "22"], 4200)]
 if S: J = [j for j in J if j[0] in ("tune_slots", "acc_wiki")]
+if FINAL: J = [("facts", "idle", ["tools/facts.py"], 300)] + [(f"final_{i}", "idle", ["evaluate"], 900) for i in (1, 2, 3)]
 todo = [list(j) + [0] for j in J]; log("start", [j[0] for j in todo], f"until {time.strftime('%m-%d %H:%M', time.localtime(END))}")
 def status(x): open(D + "/STATUS", "w").write(f"{time.strftime('%m-%d %H:%M:%S')} {x}\nleft: {', '.join(j[0] for j in todo) or 'nothing'}\n")
 while todo and time.time() < END - 60 and not os.path.exists(D + "/STOP"):

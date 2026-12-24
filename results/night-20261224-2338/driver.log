@@ -1,0 +1,15 @@
+12-23 13:32:57 start ['eval_1', 'tune_decode1', 'tune_decode32', 'tune_prefill', 'tune_slots', 'eval_2', 'eval_3', 'acc_wiki', 'fuzz_1', 'acc_eval', 'acc_halfscale', 'acc_code', 'fuzz_2'] until 12-23 22:29
+12-23 13:50:04 acc_wiki exit 0, 125 s, shared-GPU
+12-23 14:31:38 fuzz_1 exit 0, 2404 s, shared-GPU
+12-23 14:34:41 acc_eval exit 0, 93 s, shared-GPU
+12-23 14:37:40 acc_halfscale exit 0, 89 s, shared-GPU
+12-23 14:40:39 acc_code exit 0, 89 s, shared-GPU
+12-23 15:33:06 fuzz_2 exit 0, 3057 s, shared-GPU
+12-23 16:51:25 eval_1 exit 0, 85 s, idle-GPU
+12-23 16:59:06 tune_decode1 exit 0, 351 s, idle-GPU
+12-23 17:08:36 tune_decode32 exit 0, 460 s, idle-GPU
+12-23 17:18:10 tune_prefill exit 0, 464 s, idle-GPU
+12-23 17:23:05 tune_slots exit 0, 186 s, idle-GPU
+12-23 17:26:20 eval_2 exit 0, 85 s, idle-GPU
+12-23 20:02:45 eval_3 exit 0, 85 s, idle-GPU
+12-23 20:04:15 finished; not run: []

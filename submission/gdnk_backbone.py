@@ -10,8 +10,7 @@ import torch.nn.functional as F
 import triton
 import triton.language as tl
 
-from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided,
-                          gdn_prefill_into)
+from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided)
 from gdnk_lazy import PERIOD, History, gdn_decode_lazy
 from gdnk_prefill import gdn_prefill_wy
 from gdnk_quant import GROUP, Q8, QWeight, matmul, store_q8
@@ -205,10 +204,6 @@ ATTN_CH = 64          # keys per split in decode attention
 
 
 # ============================================================================ the backbone
-# Precision of the GDN prefill intermediates inside the backbone: u and w of the in-chunk solve stay fp32
-# (top-1 98.9% vs 98.7% in bf16); the chunk-start states and qd, kd, attn are bf16.
-BB_INTER, BB_H, BB_QK = torch.float32, torch.bfloat16, torch.bfloat16
-WY_MAT, WY_DT = torch.bfloat16, tl.bfloat16       # Ampere and newer: gdn_prefill_wy's matrices and state operands
 
 # GEMMs and prefill attention run in fp16 on GPUs without bf16 tensor cores (compute capability < 8.0, e.g. the T4):
 # there cuBLAS bf16 GEMMs and SDPA fall back to slow paths, while fp16 has tensor cores. Results return to bf16.
@@ -328,7 +323,7 @@ class Backbone:
             M = B
         else:
             y = conv1d_prefill_into(proj, PS, B, T, L["conv_w"], st.conv[i])
-            o = gdn_prefill_wy(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i], mat=WY_MAT, dt=WY_DT)
+            o = gdn_prefill_wy(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i])
             M = B * T
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
         return mm(yn.view(M, H * D), L["out"], T == 0)

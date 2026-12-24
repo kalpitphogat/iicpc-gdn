@@ -1,0 +1,194 @@
+### acc_wiki (exit 0, 125 s, shared-GPU) 12-23 13:50
+QUANT wiki real         top1 0.9854  KL 1.54e-03  (33792 positions)
+### fuzz_1 (exit 0, 2404 s, shared-GPU) 12-23 14:31
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 3.57 GiB is free. Pro
+FUZZ so far: 114 batches, 60972 positions, top1 0.9851
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 3.58 GiB is free. Pro
+FUZZ so far: 219 batches, 123231 positions, top1 0.9846
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 3.62 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 3.53 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 3.58 GiB is free. Pro
+FUZZ so far: 342 batches, 186468 positions, top1 0.9845
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.49 GiB is free. Pro
+FUZZ so far: 513 batches, 258061 positions, top1 0.9846
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 138.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.88 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.98 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 62.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.90 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.88 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.95 GiB is free. Pro
+FUZZ so far: 615 batches, 324168 positions, top1 0.9846
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.91 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.89 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.87 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.96 GiB is free. Pro
+FUZZ so far: 741 batches, 379503 positions, top1 0.9846
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.85 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 132.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.90 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 7.23 GiB is free. Pro
+FUZZ so far: 872 batches, 440206 positions, top1 0.9846
+FUZZ so far: 1050 batches, 515250 positions, top1 0.9846
+FUZZ RESULT batches 1050, positions 515250, top1 0.9846, KL 1.64e-03, failures 18; kernel rounds 2100, kernel failures 0, worst rel L2 {"conv1d_prefill[0]": 0.0001, "conv1d_prefill[1]": 0, "conv1d_decode[0]": 0.000103, "conv1d_decode[1]": 0, "gdn_prefill[0]": 0.003803, "gdn_prefill[1]": 0.002638, "gdn_decode[0]": 0.000378, "gdn_decode[1]": 0, "gated_rmsnorm[0]": 0.000106}
+### acc_eval (exit 0, 93 s, shared-GPU) 12-23 14:34
+QUANT eval real         top1 0.9848  KL 1.57e-03  (33792 positions)
+### acc_halfscale (exit 0, 89 s, shared-GPU) 12-23 14:37
+QUANT wiki realhs       top1 0.9850  KL 1.54e-03  (33792 positions)
+### acc_code (exit 0, 89 s, shared-GPU) 12-23 14:40
+QUANT code real         top1 0.9888  KL 1.59e-03  (33792 positions)
+### fuzz_2 (exit 0, 3057 s, shared-GPU) 12-23 15:33
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 62.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.50 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.54 GiB is free. Pro
+FUZZ so far: 163 batches, 64964 positions, top1 0.9838
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.54 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.57 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 62.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.52 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.59 GiB is free. Pro
+FUZZ so far: 337 batches, 136271 positions, top1 0.9842
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.50 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.53 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.62 GiB is free. Pro
+FUZZ so far: 494 batches, 211084 positions, top1 0.9845
+FUZZ so far: 635 batches, 290078 positions, top1 0.9844
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.58 GiB is free. Proc
+FUZZ so far: 765 batches, 347141 positions, top1 0.9843
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.57 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.56 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 5.65 GiB is free. Pro
+FUZZ so far: 894 batches, 400373 positions, top1 0.9842
+FUZZ so far: 1030 batches, 475840 positions, top1 0.9842
+FUZZ so far: 1206 batches, 557231 positions, top1 0.9842
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.85 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.92 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.97 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.96 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.88 GiB is free. Proc
+FUZZ so far: 1360 batches, 640116 positions, top1 0.9843
+FUZZ so far: 1523 batches, 726125 positions, top1 0.9843
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.90 GiB is free. Pro
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 96.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.84 GiB is free. Proc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 6.92 GiB is free. Pro
+FUZZ RESULT batches 1544, positions 741189, top1 0.9843, KL 1.66e-03, failures 21; kernel rounds 3088, kernel failures 0, worst rel L2 {"conv1d_prefill[0]": 5.4e-05, "conv1d_prefill[1]": 0, "conv1d_decode[0]": 0.000163, "conv1d_decode[1]": 0, "gdn_prefill[0]": 0.00376, "gdn_prefill[1]": 0.002598, "gdn_decode[0]": 0.000248, "gdn_decode[1]": 0, "gated_rmsnorm[0]": 0.000112}
+### eval_1 (exit 0, 85 s, idle-GPU) 12-23 16:51
+[e2e] correctness: top-1 agreement (tie-aware) 0.9836 over 1712 positions (28 mismatches; strict 0.9685), KL mean 1.64e-03 -> PASS (limits: top-1 >= 0.98, KL <= 1e-02)
+[e2e] prefill_b1_t4096   baseline    605.80 ms   submission     95.55 ms     6.35x
+[e2e] prefill_b8_t512    baseline    592.51 ms   submission     86.81 ms     6.83x
+[e2e] decode_b1_ctx512   baseline     11.64 ms   submission      4.04 ms     2.88x
+[e2e] decode_b32_ctx256  baseline     31.68 ms   submission      7.33 ms     4.33x
+[conv1d_prefill] correctness: 10/10 cases passed
+[conv1d_prefill]    1x4096: baseline   11.1471 ms   submission    0.4291 ms     25.98x
+[conv1d_prefill]    4x2048: baseline   22.2952 ms   submission    0.8407 ms     26.52x
+[conv1d_prefill]   1x16384: baseline   44.5807 ms   submission    1.6544 ms     26.95x
+[conv1d_decode] correctness: 11/11 cases passed
+[conv1d_decode]         1: baseline    0.0181 ms   submission    0.0041 ms      4.42x
+[conv1d_decode]        32: baseline    0.0737 ms   submission    0.0184 ms      4.00x
+[conv1d_decode]       256: baseline    0.6386 ms   submission    0.1300 ms      4.91x
+[gdn_prefill] correctness: 10/10 cases passed
+[gdn_prefill]    1x4096: baseline   12.4047 ms   submission    0.6196 ms     20.02x
+[gdn_prefill]    4x2048: baseline   22.2218 ms   submission    1.2186 ms     18.24x
+[gdn_prefill]   1x16384: baseline   51.3116 ms   submission    2.3463 ms     21.87x
+[gdn_decode] correctness: 11/11 cases passed
+[gdn_decode]         1: baseline    0.0633 ms   submission    0.0103 ms      6.13x
+[gdn_decode]        32: baseline    1.2145 ms   submission    0.2714 ms      4.48x
+[gdn_decode]       256: baseline   10.5504 ms   submission    2.1012 ms      5.02x
+[gated_rmsnorm] correctness: 16/16 cases passed
+[gated_rmsnorm]        16: baseline    0.0211 ms   submission    0.0034 ms      6.16x
+[gated_rmsnorm]      4096: baseline    0.0707 ms   submission    0.0154 ms      4.60x
+[gated_rmsnorm]     65536: baseline    2.1209 ms   submission    0.2079 ms     10.20x
+[gated_rmsnorm]    262144: baseline    8.7546 ms   submission    0.8090 ms     10.82x
+conv1d_prefill  correct          26.48x
+conv1d_decode   correct           4.43x
+gdn_prefill     correct          19.99x
+gdn_decode      correct           5.16x
+gated_rmsnorm   correct           7.48x
+end-to-end      correct           4.82x   (geometric mean of 4 scenarios)
+### tune_decode1 (exit 0, 351 s, idle-GPU) 12-23 16:59
+TUNE decode1 gemv_head {"old": [16, 4, 3], "new": [8, 4, 1], "speedup": 1.031, "ms": 3.885}
+TUNE decode1 RESULT {"start": {"gemv": [32, 8, 2], "gemv_head": [16, 4, 3], "PERIOD": 8, "ATTN_CH": 64}, "best": {"gemv": [32, 8, 2], "gemv_head": [8, 4, 1], "PERIOD": 8, "ATTN_CH": 64}, "start_ms": 4.001, "best_ms": 3.885, "complete": true}
+### tune_decode32 (exit 0, 460 s, idle-GPU) 12-23 17:08
+TUNE decode32 few {"old": [32, 4, 3], "new": [16, 2, 4], "speedup": 1.02, "ms": 7.331}
+TUNE decode32 few_head {"old": [32, 4, 3], "new": [16, 2, 3], "speedup": 1.021, "ms": 7.189}
+TUNE decode32 RESULT {"start": {"few": [32, 4, 3], "few_head": [32, 4, 3], "PERIOD": 8, "ATTN_CH": 64}, "best": {"few": [16, 2, 4], "few_head": [16, 2, 3], "PERIOD": 8, "ATTN_CH": 64}, "start_ms": 7.487, "best_ms": 7.193, "complete": true}
+### tune_prefill (exit 0, 464 s, idle-GPU) 12-23 17:18
+TUNE prefill gemm {"old": [128, 64, 4, 3], "new": [64, 128, 4, 2], "speedup": 1.02, "ms": 93.825}
+TUNE prefill gemm {"old": [64, 128, 4, 2], "new": [128, 128, 4, 3], "speedup": 1.026, "ms": 91.454}
+TUNE prefill RESULT {"start": {"gemm": [128, 64, 4, 3], "WY": [32, 32, 2, 4, 3]}, "best": {"gemm": [128, 128, 4, 3], "WY": [32, 32, 2, 4, 3]}, "start_ms": 96.267, "best_ms": 91.859, "complete": true}
+### tune_slots (exit 0, 186 s, idle-GPU) 12-23 17:23
+TUNE slots conv1d_decode B=1 {"current": [256, 4], "current_us": 6.83, "best": [[[64, 4], 1.002], [[512, 1], 1.001], [[256, 1], 1.0]]}
+TUNE slots gdn_decode B=1 {"current": [32, 4], "current_us": 7.62, "best": [[[16, 8], 1.005], [[8, 1], 1.002], [[32, 4], 1.001]]}
+TUNE slots conv1d_decode B=32 {"current": [256, 4], "current_us": 6.76, "best": [[[256, 1], 1.003], [[128, 4], 1.001], [[64, 4], 1.0]]}
+TUNE slots gdn_decode B=32 {"current": [32, 4], "current_us": 162.45, "best": [[[128, 4], 1.012], [[64, 2], 1.011], [[64, 4], 1.01]]}
+TUNE slots conv1d_decode B=256 {"current": [256, 4], "current_us": 22.53, "best": [[[128, 4], 1.0], [[256, 4], 1.0], [[128, 2], 1.0]]}
+TUNE slots gdn_decode B=256 {"current": [16, 4], "current_us": 2072.34, "best": [[[16, 4], 1.001], [[16, 2], 0.973], [[8, 1], 0.969]]}
+TUNE slots gated_rmsnorm N=16 {"current": [16, 4], "current_us": 6.96, "best": [[[4, 2], 1.01], [[1, 4], 1.0], [[8, 1], 1.0]]}
+TUNE slots gated_rmsnorm N=4096 {"current": [16, 4], "current_us": 6.9, "best": [[[8, 4], 1.005], [[2, 1], 1.0], [[2, 2], 1.0]]}
+TUNE slots gated_rmsnorm N=65536 {"current": [32, 4], "current_us": 192.82, "best": [[[1, 2], 1.042], [[2, 4], 1.041], [[1, 1], 1.04]]}
+TUNE slots gated_rmsnorm N=262144 {"current": [32, 4], "current_us": 789.64, "best": [[[1, 2], 1.045], [[1, 1], 1.044], [[2, 1], 1.044]]}
+TUNE slots conv1d_prefill 1x4096 {"current": [32, 128, 4], "current_us": 402.68, "best": [[[16, 256, 8], 1.014], [[32, 256, 4], 1.012], [[32, 256, 8], 1.01]]}
+TUNE slots conv1d_prefill 4x2048 {"current": [32, 128, 4], "current_us": 785.31, "best": [[[32, 128, 4], 1.0], [[16, 256, 2], 0.998], [[16, 128, 4], 0.998]]}
+TUNE slots conv1d_prefill 1x16384 {"current": [32, 128, 4], "current_us": 1573.32, "best": [[[32, 128, 4], 1.0], [[16, 256, 8], 1.0], [[16, 256, 4], 0.999]]}
+TUNE slots DONE {}
+### eval_2 (exit 0, 85 s, idle-GPU) 12-23 17:26
+[e2e] correctness: top-1 agreement (tie-aware) 0.9836 over 1712 positions (28 mismatches; strict 0.9685), KL mean 1.64e-03 -> PASS (limits: top-1 >= 0.98, KL <= 1e-02)
+[e2e] prefill_b1_t4096   baseline    605.46 ms   submission     95.48 ms     6.34x
+[e2e] prefill_b8_t512    baseline    592.28 ms   submission     86.75 ms     6.83x
+[e2e] decode_b1_ctx512   baseline     11.77 ms   submission      4.05 ms     2.90x
+[e2e] decode_b32_ctx256  baseline     31.63 ms   submission      7.33 ms     4.32x
+[conv1d_prefill] correctness: 10/10 cases passed
+[conv1d_prefill]    1x4096: baseline   11.1483 ms   submission    0.4280 ms     26.05x
+[conv1d_prefill]    4x2048: baseline   22.2977 ms   submission    0.8402 ms     26.54x
+[conv1d_prefill]   1x16384: baseline   44.5696 ms   submission    1.6589 ms     26.87x
+[conv1d_decode] correctness: 11/11 cases passed
+[conv1d_decode]         1: baseline    0.0177 ms   submission    0.0041 ms      4.33x
+[conv1d_decode]        32: baseline    0.0737 ms   submission    0.0184 ms      4.00x
+[conv1d_decode]       256: baseline    0.6388 ms   submission    0.1300 ms      4.91x
+[gdn_prefill] correctness: 10/10 cases passed
+[gdn_prefill]    1x4096: baseline   12.3864 ms   submission    0.6196 ms     19.99x
+[gdn_prefill]    4x2048: baseline   22.2119 ms   submission    1.2189 ms     18.22x
+[gdn_prefill]   1x16384: baseline   51.2236 ms   submission    2.3440 ms     21.85x
+[gdn_decode] correctness: 11/11 cases passed
+[gdn_decode]         1: baseline    0.0625 ms   submission    0.0103 ms      6.08x
+[gdn_decode]        32: baseline    1.2134 ms   submission    0.2714 ms      4.47x
+[gdn_decode]       256: baseline   10.5513 ms   submission    2.1012 ms      5.02x
+[gated_rmsnorm] correctness: 16/16 cases passed
+[gated_rmsnorm]        16: baseline    0.0205 ms   submission    0.0035 ms      5.87x
+[gated_rmsnorm]      4096: baseline    0.0707 ms   submission    0.0154 ms      4.60x
+[gated_rmsnorm]     65536: baseline    2.1217 ms   submission    0.2080 ms     10.20x
+[gated_rmsnorm]    262144: baseline    8.7552 ms   submission    0.8090 ms     10.82x
+conv1d_prefill  correct          26.48x
+conv1d_decode   correct           4.40x
+gdn_prefill     correct          19.97x
+gdn_decode      correct           5.15x
+gated_rmsnorm   correct           7.39x
+end-to-end      correct           4.83x   (geometric mean of 4 scenarios)
+### eval_3 (exit 0, 85 s, idle-GPU) 12-23 20:02
+[e2e] correctness: top-1 agreement (tie-aware) 0.9836 over 1712 positions (28 mismatches; strict 0.9685), KL mean 1.64e-03 -> PASS (limits: top-1 >= 0.98, KL <= 1e-02)
+[e2e] prefill_b1_t4096   baseline    605.66 ms   submission     95.37 ms     6.35x
+[e2e] prefill_b8_t512    baseline    592.43 ms   submission     86.57 ms     6.84x
+[e2e] decode_b1_ctx512   baseline     12.00 ms   submission      4.04 ms     2.96x
+[e2e] decode_b32_ctx256  baseline     31.66 ms   submission      7.32 ms     4.33x
+[conv1d_prefill] correctness: 10/10 cases passed
+[conv1d_prefill]    1x4096: baseline   11.1471 ms   submission    0.4280 ms     26.04x
+[conv1d_prefill]    4x2048: baseline   22.2986 ms   submission    0.8418 ms     26.49x
+[conv1d_prefill]   1x16384: baseline   44.5724 ms   submission    1.6588 ms     26.87x
+[conv1d_decode] correctness: 11/11 cases passed
+[conv1d_decode]         1: baseline    0.0174 ms   submission    0.0041 ms      4.25x
+[conv1d_decode]        32: baseline    0.0738 ms   submission    0.0184 ms      4.00x
+[conv1d_decode]       256: baseline    0.6383 ms   submission    0.1300 ms      4.91x
+[gdn_prefill] correctness: 10/10 cases passed
+[gdn_prefill]    1x4096: baseline   12.3853 ms   submission    0.6178 ms     20.05x
+[gdn_prefill]    4x2048: baseline   22.2188 ms   submission    1.2186 ms     18.23x
+[gdn_prefill]   1x16384: baseline   51.2723 ms   submission    2.3473 ms     21.84x
+[gdn_decode] correctness: 11/11 cases passed
+[gdn_decode]         1: baseline    0.0625 ms   submission    0.0103 ms      6.08x
+[gdn_decode]        32: baseline    1.2134 ms   submission    0.2714 ms      4.47x
+[gdn_decode]       256: baseline   10.5493 ms   submission    2.1023 ms      5.02x
+[gated_rmsnorm] correctness: 16/16 cases passed
+[gated_rmsnorm]        16: baseline    0.0212 ms   submission    0.0035 ms      6.15x
+[gated_rmsnorm]      4096: baseline    0.0707 ms   submission    0.0154 ms      4.60x
+[gated_rmsnorm]     65536: baseline    2.1208 ms   submission    0.2079 ms     10.20x
+[gated_rmsnorm]    262144: baseline    8.7562 ms   submission    0.8090 ms     10.82x
+conv1d_prefill  correct          26.47x
+conv1d_decode   correct           4.37x
+gdn_prefill     correct          19.99x
+gdn_decode      correct           5.15x
+gated_rmsnorm   correct           7.48x
+end-to-end      correct           4.86x   (geometric mean of 4 scenarios)
