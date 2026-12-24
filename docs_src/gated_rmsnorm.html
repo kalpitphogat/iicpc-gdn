@@ -7,7 +7,7 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li>One program handles a tile of <b>BN rows &times; 128 columns</b>: BN = 16 for N &le; 4096 and 32 for larger N, with 4 warps. The grid is <code>ceil(N / BN)</code>.</li>
+<li>One program handles a tile of <b>BN rows &times; 128 columns</b>: 16 rows with 4 warps for N &le; 4096, and 2 rows with 1 warp for larger N, which keeps more small programs in flight. The grid is <code>ceil(N / BN)</code>.</li>
 <li>The whole operation is one kernel: the row sum of squares, the reciprocal square root, the weight, sigmoid(z), and both products. The baseline runs 11 separate PyTorch kernels, each a full pass over memory.</li>
 </ul>
 
@@ -19,11 +19,10 @@
 </ul>
 
 <h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
-<table><tr><th>N (rows)</th><th>baseline ms</th><th>ours ms</th><th>speedup</th><th>Tesla T4 speedup</th></tr><tr><td>16</td><td>0.0205</td><td>0.0035</td><td>5.93x</td><td>6.30x</td></tr><tr><td>4,096</td><td>0.0707</td><td>0.0154</td><td>4.60x</td><td>6.37x</td></tr><tr><td>65,536</td><td>2.1238</td><td>0.2079</td><td>10.22x</td><td>11.16x</td></tr><tr><td>262,144</td><td>8.7613</td><td>0.8063</td><td>10.87x</td><td>11.23x</td></tr></table>
-<p class="note">Geometric mean: 7.42x on the RTX 4060 Ti, 8.42x on the T4.</p>
+{{table:gated_rmsnorm}}
 
 <h2>What limits it now</h2>
-<p>For large N the kernel is limited by memory bandwidth: 262,144 rows move 201 MB, which takes 0.70 ms at the card's 288 GB/s, against 0.81 ms measured. For small N it is limited by the cost of a single kernel launch (about 3&ndash;4 &micro;s).</p>
+<p>For large N the kernel is limited by memory bandwidth: 262,144 rows move 201 MB, which takes 0.70 ms at the card's 288 GB/s, against {{ms:u:gated_rmsnorm:3}} ms measured. For small N it is limited by the cost of a single kernel launch (about 3&ndash;4 &micro;s).</p>
 
 <h2>Existing code used</h2>
 <p>None. The kernel is our own Triton code, and Triton is the only library it uses.</p>

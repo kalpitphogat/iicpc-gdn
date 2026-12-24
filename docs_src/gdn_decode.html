@@ -7,7 +7,7 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li>The grid is <code>(128 / BV, B &middot; 16)</code> with 4 warps. BV = 32 value columns per program, or 16 for B &ge; 128 so more programs run at large B. Each program owns a <b>128 &times; BV slice</b> of one head's state.</li>
+<li>The grid is <code>(128 / BV, B &middot; 16)</code> with 4 warps. BV = 32 value columns per program, or 16 for B &ge; 128 so more programs run at large B (on GPUs older than Ampere: one program per head for B &ge; 32). Each program owns a <b>128 &times; BV slice</b> of one head's state.</li>
 <li>Value columns are independent in the delta rule, so each slice needs only the full q and k (128 each), its BV values of v, and two scalars. Every program recomputes the l2-norms, softplus and sigmoid itself, which costs a few hundred FLOPs and avoids a second kernel or any communication between programs.</li>
 <li>The decay, <code>S<sup>T</sup>k</code> (a reduction over the key axis), the delta, the rank-1 update, the output reduction and the in-place store are all fused. The baseline launches 29 kernels, including a full copy of the state.</li>
 </ul>
@@ -20,12 +20,11 @@
 </ul>
 
 <h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
-<table><tr><th>B</th><th>baseline ms</th><th>ours ms</th><th>speedup</th><th>Tesla T4 speedup</th></tr><tr><td>1</td><td>0.0627</td><td>0.0102</td><td>6.12x</td><td>6.60x</td></tr><tr><td>32</td><td>1.2134</td><td>0.2710</td><td>4.48x</td><td>4.60x</td></tr><tr><td>256</td><td>10.5503</td><td>2.1023</td><td>5.02x</td><td>4.39x</td></tr></table>
-<p class="note">Geometric mean: 5.16x on the RTX 4060 Ti, 5.11x on the T4.</p>
+{{table:gdn_decode}}
 
 <h2>What limits it now</h2>
 <p>Memory bandwidth for B &ge; 32. At B = 32 the state traffic is 67 MB, at least 0.23 ms at 288 GB/s, against 0.27 ms measured. At B = 256 it is 537 MB, at least 1.86 ms, against 2.10 ms measured: 88&ndash;89% of peak bandwidth. At B = 1 the time is close to the cost of one kernel launch.</p>
 
 <h2>Existing code used</h2>
-<p>None. The kernel is our own Triton code. The block size and warp count were chosen by a sweep on this GPU.</p>
+<p>None. The kernel is our own Triton code. Block sizes and warp counts were chosen by sweeps on the two GPUs.</p>
 </body></html>

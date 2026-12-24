@@ -8,13 +8,15 @@
 - The public kit is at `~/kalpit/gdn_kit`, the model at `~/kalpit/models/Qwen3.5-0.8B`, and the env at `~/kalpit/gdn_env`.
 - user7's GPU (RTX 4060 Ti 16 GB) is shared: timings are noisy, so use `--share-weights`.
 
-## Speed work of 2026-12-23 (code ahead of the PDFs)
-**The PDFs, slides and README tables still describe version `safe-v1`. Update them before submitting this code.**
-- `gdnk_prefill.py`: gdn_prefill in two kernels on the raw inputs, 32-token chunks, no stored u/w/states: 2.9x faster than before (about 23x the baseline).
-- `gdnk_quant.py`: int8 weights in groups of 64; int8 activations in prefill only. Top-1 on 12,288 positions each: organizers' text 98.60%, WikiText 98.6-98.8%, code 98.82% (dev set 98.0-98.4%, small and noisy).
-- `gdnk_lazy.py`: decode writes the recurrent state back every 8th step (exact; 1.6x on that part at B=32).
-- Tried without gain: clipping search, column reordering, Hadamard rotation, groups of 32 (more accurate, much slower).
-- T4 still uses the fp16 path and the old gdn_prefill; a probe of the new kernels there is queued.
+## Current version (2026-12-24)
+- All documents take their numbers from `results/final_u7.json` and `results/final_t4.json` (`docs_src/fill.py`, run by `make_submission.sh`).
+  They hold the overnight results of the build just before the last tuning; replace them with `final_*.idle-GPU.json`
+  (`./night/night.sh collect`) and the T4 `score.json` (`./kaggle.sh fetch`), then rebuild.
+- `gdnk_prefill.py`: gdn_prefill in two kernels on the raw inputs (20x). `gdnk_quant.py`: int8 products, groups of 64, fp16 scales.
+  `gdnk_lazy.py`: recurrent state written back every 8th decode step.
+- Idle RTX 4060 Ti: 4.82 / 4.83 / 4.86x before tuning, 5.08x with the tuned settings.
+- Accuracy: 98.44% top-1 over 1.25 M random-shape WikiText positions; organizers' text 98.5%, WikiText 98.5%, code 98.9% (34k each).
+- The fuzz test's 39 out-of-memory messages on user7 came from our own 40% memory cap; the T4 run had none.
 
 ## Status of `safe-v1` (2026-12-20, full official runs)
 | part | RTX 4060 Ti (user7) | Tesla T4 (Kaggle) |

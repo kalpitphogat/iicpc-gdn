@@ -33,18 +33,10 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 </div>
 
 <div class="s"><h2>Results at a glance</h2>
-<div class="cols">
-<div><table>
-<tr><th>part 1: kernel</th><th>RTX 4060 Ti</th><th>Tesla T4</th></tr>
-<tr><td>conv1d_prefill</td><td>26.4x</td><td>24.9x</td></tr>
-<tr><td>gated_rmsnorm</td><td>7.4x</td><td>8.4x</td></tr>
-<tr><td>gdn_prefill</td><td>7.4x</td><td>2.0x</td></tr>
-<tr><td>gdn_decode</td><td>5.2x</td><td>5.1x</td></tr>
-<tr><td>conv1d_decode</td><td>4.4x</td><td>6.2x</td></tr></table></div>
-<div><p style="margin-top:0">Part 2: end-to-end backbone</p><div class="big">3.00x <span style="font-size:24pt" class="muted">RTX 4060 Ti</span></div><div class="big">4.21x <span style="font-size:24pt" class="muted">Tesla T4</span></div>
-<ul><li>top-1 agreement <b>98.8&ndash;99.5%</b> (limit 98%), KL &le; 8.0e-4 (limit 1e-2)</li>
-<li>every kernel passes every correctness case, including real activations</li></ul></div>
-</div>
+<div class="cols"><div><table><tr><th>part 1: kernel</th><th>RTX 4060 Ti</th><th>Tesla T4</th></tr><tr><td>conv1d_prefill</td><td>{{k:u:conv1d_prefill}}</td><td>{{k:t:conv1d_prefill}}</td></tr><tr><td>gdn_prefill</td><td>{{k:u:gdn_prefill}}</td><td>{{k:t:gdn_prefill}}</td></tr><tr><td>gated_rmsnorm</td><td>{{k:u:gated_rmsnorm}}</td><td>{{k:t:gated_rmsnorm}}</td></tr><tr><td>gdn_decode</td><td>{{k:u:gdn_decode}}</td><td>{{k:t:gdn_decode}}</td></tr><tr><td>conv1d_decode</td><td>{{k:u:conv1d_decode}}</td><td>{{k:t:conv1d_decode}}</td></tr></table></div>
+<div><p style="margin-top:0">Part 2: end-to-end backbone</p><div class="big">{{E:u}} <span style="font-size:24pt" class="muted">RTX 4060 Ti</span></div><div class="big">{{E:t}} <span style="font-size:24pt" class="muted">Tesla T4</span></div>
+<ul><li>top-1 agreement <b>{{top1:u}}</b> and <b>{{top1:t}}</b> (limit 98%)</li>
+<li>every kernel passes every correctness case, including real activations</li></ul></div></div>
 <div class="foot"><span>Speedups are the organizers' geometric means over the benchmark shapes and scenarios</span><span>2</span></div></div>
 
 <div class="s"><h2>Where the time was, and the plan</h2>
@@ -52,71 +44,65 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <ul><li>The baseline is the paper written directly in PyTorch: fp32, unfused, and 1,861 kernel launches per decode step.</li>
 <li><b>Kernels:</b> fuse each one into a single pass, keep the math in fp32 registers, and touch memory once.</li>
 <li><b>gdn_prefill:</b> the only compute-heavy kernel. The chunked WY form maps onto tensor cores.</li>
-<li><b>Backbone:</b> merge GEMMs, fuse the norms and activations, and replay decode as one CUDA graph.</li></ul></div>
+<li><b>Backbone:</b> int8 weights, merged products, fused norms and activations, and decode replayed as a CUDA graph.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Guiding rule</b></p><p>Measure the floor first: bytes moved &divide; bandwidth, and FLOPs &divide; tensor-core peak. Then close the gap to it.</p>
 <p>Our three large memory-bound kernels now run at 85&ndash;90% of the memory-bandwidth floor.</p></div></div>
 <div class="foot"><span></span><span>3</span></div></div>
 
-<div class="s"><h2>gdn_prefill: chunked delta rule in three kernels</h2>
-<div class="flow"><div class="st"><b>1. Prepare</b> (all chunks in parallel)<br>l2-norm, g, &beta;, decay, A, attn<br>block forward substitution</div><div class="arr">&rarr;</div>
-<div class="st"><b>2. State pass</b> (sequential)<br>h<sub>c</sub> saved, v' = u &minus; wS<br>S = e<sup>g</sup>S + k<sub>d</sub><sup>T</sup>v'</div><div class="arr">&rarr;</div>
-<div class="st"><b>3. Output</b> (all chunks in parallel)<br>o = q<sub>d</sub>h<sub>c</sub> + attn&middot;v'</div></div>
-<ul><li><b>Stable in-chunk solve:</b> 16&times;16 diagonal blocks are inverted in fp32 registers, and the off-diagonal blocks use tensor-core dots.</li>
-<li><b>Short sequential path:</b> only the state recurrence is sequential. The output for every chunk is computed in parallel afterwards.</li>
-<li><b>Memory traffic:</b> intermediates are stored in bf16 (half the traffic), and the final state is fp32.</li>
-<li><b>Result:</b> 7.4x over the baseline. It is faster than flash-linear-attention (6.4 vs 7.6 ms at 1&times;16384) with a lower error (3.5e-3 vs 4.3e-3).</li></ul>
-<div class="foot"><span>Algorithm: Yang et al., Gated Delta Networks (ICLR 2025). The state/output split follows fla's design; the code is our own.</span><span>4</span></div></div>
+<div class="s"><h2>gdn_prefill: the chunked rule on raw inputs</h2>
+<div class="flow"><div class="st"><b>1. Prepare</b> (all chunks in parallel)<br>norms, decay, attn, T = (I + L)<sup>&minus;1</sup></div><div class="arr">&rarr;</div>
+<div class="st"><b>2. Scan</b> (chunks in order)<br>X = &beta;(v &minus; e<sup>gc</sup>kS), v' = TX<br>o = e<sup>gc</sup>qS + attn v', then update S</div></div>
+<ul><li><b>The usual form</b> solves for two matrices as large as the inputs and writes them, scaled inputs and per-chunk states to memory.</li>
+<li><b>Ours</b> stores only two small matrices per 32-token chunk. The scan reads q, k and v straight from the input and writes the output directly.</li>
+<li><b>Stable inverse:</b> 16&times;16 diagonal blocks by substitution in fp32, then a short exact recursion.</li>
+<li><b>Result:</b> {{k:u:gdn_prefill}} over the baseline, and {{ms:u:gdn_prefill:2}} ms at 1&times;16384 against 7.6 ms for flash-linear-attention on the same GPU.</li></ul>
+<div class="foot"><span>Chunkwise algorithm: Yang et al., Gated Delta Networks (ICLR 2025). The reformulation and the code are our own.</span><span>4</span></div></div>
 
 <div class="s"><h2>The memory-bound kernels</h2>
 <table><tr><th>kernel</th><th>design</th><th>largest shape</th><th>vs DRAM floor</th></tr>
 <tr><td>conv1d_prefill</td><td>32&times;128 tiles, 4 shifted cached loads, state copied in the same pass</td><td>1.65 ms (floor 1.40)</td><td>85%</td></tr>
 <tr><td>gdn_decode</td><td>128&times;BV state slice per program, fused rank-1 update, in place</td><td>2.10 ms (floor 1.86)</td><td>89%</td></tr>
-<tr><td>gated_rmsnorm</td><td>BN&times;128 row tiles, a single pass</td><td>0.81 ms (floor 0.70)</td><td>87%</td></tr>
+<tr><td>gated_rmsnorm</td><td>small row tiles, a single pass</td><td>{{ms:u:gated_rmsnorm:3}} ms (floor 0.70)</td><td>about 90%</td></tr>
 <tr><td>conv1d_decode</td><td>[256, 4] state tile, shift by reading j+1</td><td>launch-bound (4 &micro;s)</td><td>&ndash;</td></tr></table>
 <ul style="margin-top:6mm"><li>All math is fp32 in registers with one rounding to bf16. Conv states are bit-exact copies.</li>
 <li><b>Strided variants:</b> every kernel can read straight from the fused projection output, so the backbone needs no slicing copies.</li></ul>
 <div class="foot"><span>Floor = bytes moved &divide; 288 GB/s (RTX 4060 Ti)</span><span>5</span></div></div>
 
-<div class="s"><h2>Backbone: fewer, bigger, fused operations</h2>
+<div class="s"><h2>Backbone: read less, launch less</h2>
 <div class="cols"><div>
-<ul><li><b>Merged GEMMs:</b> <code>qkv|z|b|a</code>, <code>gate|up</code> and <code>q|k|v</code>, so 4 GEMMs per layer.</li>
-<li><b>Fused add + RMSNorm:</b> chained from each layer into the next.</li>
-<li><b>Fused silu(gate)&middot;up.</b></li>
-<li><b>Attention prep:</b> q/k norm, partial RoPE and the KV-cache write in one kernel.</li>
-<li><b>Split-K decode attention:</b> 4 grouped query heads per tensor-core dot, then a merge kernel with the gate.</li></ul></div>
-<div class="box"><p style="margin-top:0"><b>Decode = one CUDA graph</b></p>
-<ul><li>Fixed buffers per (batch, max_len): states, KV cache, ids and a device-side position counter.</li>
-<li>The first step runs eagerly and is recorded; every later step is <code>graph.replay()</code>.</li>
-<li>The step's 244 kernels need one launch call, and attention reads the current length from the GPU.</li></ul></div></div>
+<ul><li><b>int8 weights,</b> one scale per 64 columns: about half the bytes per decode step.</li>
+<li><b>int8 activations in prefill only,</b> on int8 tensor cores: nearly twice cuBLAS bf16 speed in our tests.</li>
+<li><b>Merged projections:</b> 4 products per layer instead of 7&ndash;8.</li>
+<li><b>Fused kernels:</b> add + norm, silu&middot;up, and attention prep.</li></ul></div>
+<div class="box"><p style="margin-top:0"><b>Decode</b></p>
+<ul><li>Recorded as a CUDA graph: 245 kernels, one launch call. The baseline step launches 1,861 kernels.</li>
+<li><b>Deferred state writes:</b> the large recurrent state is read every step but written back only every 8th. Same arithmetic, about half the traffic.</li></ul></div></div>
 <div class="foot"><span>Prefill runs in groups of at most 16k tokens, so memory stays bounded up to 64 &times; 4096</span><span>6</span></div></div>
 
 <div class="s"><h2>End-to-end results</h2>
-<table><tr><th>scenario</th><th>RTX 4060 Ti (baseline / ours)</th><th>speedup</th><th>Tesla T4 (baseline / ours)</th><th>speedup</th></tr>
-<tr><td>prefill B=1, T=4096</td><td>606.6 / 157.9 ms</td><td>3.84x</td><td>2661 / 823 ms</td><td>3.22x</td></tr>
-<tr><td>prefill B=8, T=512</td><td>589.2 / 149.6 ms</td><td>3.94x</td><td>2293 / 488 ms</td><td>4.72x</td></tr>
-<tr><td>decode B=1, ctx 512</td><td>11.69 / 6.05 ms</td><td>1.93x</td><td>40.16 / 8.50 ms</td><td>4.72x</td></tr>
-<tr><td>decode B=32, ctx 256</td><td>31.42 / 11.35 ms</td><td>2.77x</td><td>94.92 / 21.65 ms</td><td>4.39x</td></tr>
-<tr><td><b>geometric mean</b></td><td></td><td><b>3.00x</b></td><td></td><td><b>4.21x</b></td></tr></table>
-<ul style="margin-top:6mm"><li><b>RTX 4060 Ti:</b> prefill GEMMs run at the bf16 peak (44&ndash;46 TFLOPS), and decode reads 1.6 GB of weights per step at about 290 GB/s (the floor).</li>
-<li><b>T4:</b> there is no bf16 tensor-core path, so the backbone switches to fp16 GEMMs and attention (24 vs 2.4 TFLOPS), cuBLAS fp16 for gdn_prefill's batched products, and per-GPU launch settings automatically.</li></ul>
+{{e2e}}
+<ul style="margin-top:6mm"><li><b>Batch-1 decode</b> is limited by reading the weights from memory.</li>
+<li><b>T4:</b> no bf16 tensor cores, so prefill and batched decode use fp16 there, and batch-1 decode uses int8.</li></ul>
 <div class="foot"><span></span><span>7</span></div></div>
 
-<div class="s"><h2>Correctness by construction</h2>
-<ul><li><b>bf16 rounding points:</b> values are rounded at the same points as in the base model (norms, residuals, RoPE terms, silu&middot;up, gate).</li>
-<li><b>Precision chosen per tensor:</b> only u and w of the in-chunk solve need fp32 inside the backbone. Keeping them in fp32 gives 98.9% top-1 against 98.7% with them in bf16; the other intermediates are bf16.</li>
-<li><b>Tested at the size limits:</b> 256 decode steps from a 1-token prompt, odd lengths 63/64/65, and batch 64 against the base model.</li>
-<li><b>Rules:</b> no global PyTorch or CUDA flags are changed, no results are cached, and nothing is specialized to the inputs. All work runs on the current stream.</li>
-<li><b>Rejected:</b> int8 weights (97.96% top-1) fell below the 98% limit in our test.</li></ul>
+<div class="s"><h2>How we checked correctness</h2>
+<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured 1.25 million positions of WikiText with random batch shapes: 98.4% top-1 on the RTX 4060 Ti.</li>
+<li><b>Several kinds of text,</b> about 34,000 positions each: the organizers' sample text 98.5%, WikiText 98.5%, source code 98.9%.</li>
+<li><b>Random shapes:</b> more than 5,000 rounds over all five kernels against the reference, with no failure.</li>
+<li><b>Size limits:</b> 256 decode steps from a 1-token prompt, and batch 64 &times; 4096 tokens.</li>
+<li><b>What we rejected:</b> int8 activations in decode (97.6% top-1), one scale per whole row, and fusing the convolution into gdn_prefill (slower).</li>
+<li><b>Rules:</b> no global flags changed, no cached results, no special-casing of inputs.</li></ul>
 <div class="foot"><span></span><span>8</span></div></div>
 
 <div class="s"><h2>What is ours, and what we used</h2>
 <div class="cols"><div class="box"><p style="margin-top:0"><b>Our own work</b></p>
 <ul><li>All Triton kernels: the five slots, the strided variants, add+norm, silu&middot;up, attention prep and the split-K decode attention.</li>
-<li>The three-kernel gdn_prefill with the block forward-substitution solve.</li>
-<li>The backbone: weight re-layout, fusion, the CUDA-graph decode design and grouped prefill.</li></ul></div>
+<li>The gdn_prefill reformulation on raw inputs.</li>
+<li>The backbone: int8 kernels, deferred state writes and the CUDA-graph design.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Used, with credit</b></p>
 <ul><li>The chunkwise WY algorithm: Yang, Kautz and Hatamizadeh (ICLR 2025).</li>
-<li>The state-pass / output-pass split of the design: flash-linear-attention (no code copied).</li>
+<li>Group-wise int8 quantization: a standard method.</li>
+<li>flash-linear-attention: used only as a speed reference.</li>
 <li>conv1d_decode approach: the handout's Triton example.</li>
 <li>PyTorch: cuBLAS GEMMs, SDPA flash attention (prefill) and CUDA graphs. Triton.</li></ul></div></div>
 <div class="foot"><span></span><span>9</span></div></div>

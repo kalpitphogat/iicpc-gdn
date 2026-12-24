@@ -1,32 +1,35 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><title>gdn_prefill</title></head><body>
-<h1>gdn_prefill: chunked delta rule in three Triton kernels</h1>
+<h1>gdn_prefill: chunked delta rule on the raw inputs, in two kernels</h1>
 <div class="sub">IICPC Winter AI Hackathon 2026, GPU track (Gated DeltaNet Kernel Challenge) &middot; Kalpit</div>
 
 <h2>What it computes</h2>
-<p>The Gated DeltaNet recurrence over a whole prompt, starting from S = 0. It returns <code>o [B,T,16,128]</code> bf16 and the final state <code>[B,16,128,128]</code> fp32. It uses the paper's chunkwise (WY) form with 64-token chunks. H and D are fixed; any B and T are supported, and T need not be a multiple of 64 (the tail is masked).</p>
+<p>The Gated DeltaNet recurrence over a whole prompt, from S = 0: <code>o [B,T,16,128]</code> bf16 and the final state <code>[B,16,128,128]</code> fp32. H and D are fixed; B and T are free, and a partial last chunk is masked.</p>
 
-<h2>How the work is divided (three kernels)</h2>
+<h2>The formulation</h2>
+<p>In the paper's chunkwise (WY) form, each chunk solves <code>(I + L) [u | w] = [&beta;v | &beta;e<sup>gc</sup>k]</code> and uses u and w, which are as large as v and k. We keep only the small inverse <code>T = (I + L)<sup>&minus;1</sup></code> and rewrite everything on the raw inputs (q, k are normalized; gc is the cumulative log-decay in the chunk; S is the chunk's start state):</p>
+<p style="text-align:center"><code>X = &beta;(v &minus; e<sup>gc</sup> k S) &nbsp;&nbsp; v' = T X &nbsp;&nbsp; o = e<sup>gc</sup> q S + attn v' &nbsp;&nbsp; S &larr; e<sup>gc_last</sup> S + (e<sup>gc_last&minus;gc</sup> k)<sup>T</sup> v'</code></p>
+<p>u, w, scaled copies of q and k, and per-chunk states are never written to memory.</p>
+
+<h2>How the work is divided</h2>
 <ul>
-<li><b>1. Chunk preparation:</b> grid <code>(chunks, B&middot;16)</code>, 4 warps, all chunks in parallel. Each program processes q and k for its chunk and head in four 32-wide slices, so every dot operand is at most 64&times;32 and the kernel needs only 18 KB of shared memory (it also fits 64 KB GPUs such as the T4). It computes the l2-norms, g, &beta;, the in-chunk cumulative decay <code>gc</code>, <code>A = (&beta;k)k<sup>T</sup>&#8857;decay</code> and <code>attn = (qk<sup>T</sup>)&#8857;decay</code>. It then solves <code>(I + tril(A,&minus;1))[u | w] = [&beta;v | &beta;e<sup>gc</sup>k]</code> by <b>block forward substitution</b> over four 16-row blocks. Each 16&times;16 diagonal block is inverted by row substitution in fp32 registers; the off-diagonal updates are tensor-core dots. A per-chunk scratch area (held in L2) lets the program read A back block by block. The kernel writes u, w, <code>q e<sup>gc</sup></code>, <code>k e<sup>gc_last&minus;gc</sup></code>, attn and <code>e<sup>gc_last</sup></code>.</li>
-<li><b>2. State pass:</b> grid <code>(128/16, B&middot;16)</code>, 4 warps, sequential over chunks. Only the state recurrence is in the sequential loop. For each chunk the program stores the chunk-start state h<sub>c</sub>, then computes <code>v' = u &minus; wS</code> (overwriting u) and <code>S = e<sup>gc_last</sup>S + (k e<sup>gc_last&minus;gc</sup>)<sup>T</sup>v'</code>. Each program carries a 128&times;16 state slice.</li>
-<li><b>3. Output pass:</b> grid <code>(chunks, 128/64, B&middot;16)</code>, 8 warps, fully parallel. It computes <code>o = (q e<sup>gc</sup>) h<sub>c</sub> + attn &middot; v'</code> and writes o in the final [B,T,H,D] layout.</li>
+<li><b>1. Preparation:</b> one program per (chunk, head), all in parallel, 2 warps. It computes the norms, g, &beta;, gc, <code>attn = (q k<sup>T</sup>)&#8857;decay</code> and L, then inverts I + L: its 16&times;16 diagonal blocks are inverted together by row substitution in fp32 registers, and the rest follows by a short exact recursion, because the off-diagonal part is nilpotent. Per chunk and head it writes T and attn, plus four numbers per token.</li>
+<li><b>2. Scan:</b> one program per (32 value columns, head), 4 warps, in order over the chunks. It reads q, k and v straight from the input, applies the four formulas above with its 128&times;32 state slice in registers, and writes o directly.</li>
+<li>Chunks have 32 tokens (16 on GPUs older than Ampere, with 16 value columns and 4 warps).</li>
 </ul>
 
 <h2>Data movement and precision</h2>
 <ul>
-<li>Dots use tensor cores with TF32 or bf16 inputs and fp32 accumulation. The 16&times;16 diagonal solves, the decays and the softplus are computed in fp32.</li>
-<li>Intermediates between kernels (u, w, qd, kd, attn and the chunk states) are stored in bf16, halving their memory traffic; fp32 copies are kept only for the in-chunk solve. The final state is computed and returned in fp32. The worst relative L2 error is 4.3e-3 for o and 3.6e-3 for the state (limits 1.5e-2 and 1.5e-2), measured on real activations.</li>
-<li>The input qkv is read straight from the [B,T,C] layout, with no transposes or padding copies; the mask handles a partial last chunk.</li>
+<li>The matrix products are tensor-core dots with fp32 accumulation: TF32 in stage 1 and bf16 operands in stage 2. T and attn are stored in bf16; norms, decays, substitution and the state are fp32.</li>
+<li>Worst relative L2 error over all checked cases: {{err:u:gdn_prefill:0}} for o and {{err:u:gdn_prefill:1}} for the state (limits 1.5e-2).</li>
 </ul>
 
 <h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
-<table><tr><th>B &times; T</th><th>baseline ms</th><th>ours ms</th><th>speedup</th><th>Tesla T4 speedup</th></tr><tr><td>1 &times; 4096</td><td>12.392</td><td>1.683</td><td>7.36x</td><td>2.06x</td></tr><tr><td>4 &times; 2048</td><td>22.397</td><td>3.286</td><td>6.82x</td><td>1.92x</td></tr><tr><td>1 &times; 16384</td><td>51.210</td><td>6.425</td><td>7.97x</td><td>2.14x</td></tr></table>
-<p class="note">Geometric mean: 7.37x on the RTX 4060 Ti, 2.03x on the T4.</p>
-<p class="note">On the same GPU and inputs, this is faster than flash-linear-attention's <code>chunk_gated_delta_rule</code> (6.4 ms vs 7.6 ms at 1&times;16384) with a lower error (o 3.5e-3 vs 4.3e-3 against the fp32 reference).</p>
+{{table:gdn_prefill}}
+<p class="note">For reference, flash-linear-attention's <code>chunk_gated_delta_rule</code> took 7.6 ms at 1&times;16384 on the same RTX 4060 Ti.</p>
 
 <h2>What limits it now</h2>
-<p>Stage 1 accounts for about half of the time: the row-by-row diagonal solves are serial work. Stage 2 is serial over chunks, so at B = 1 only 128 programs run per chunk. <b>On a T4</b> (no bf16/TF32 tensor cores), Triton's dots run on the fp32 units. On such GPUs, <code>k k<sup>T</sup></code> and <code>q k<sup>T</sup></code> of stage 1 and all of stage 3 run as batched cuBLAS fp16 GEMMs on the tensor cores (the largest state or v' value on real text is 19, far inside the fp16 range), and the launch settings use 8 warps. That gives 2.0x there.</p>
+<p>The scan is about two thirds of the time. It is sequential over chunks, so at B = 1 only 64 programs run at once. On a T4, Triton's dots run on the ordinary fp32 units instead of tensor cores, which explains the smaller speedup there.</p>
 
 <h2>Existing work used</h2>
-<p>The chunkwise WY / UT algorithm is from Yang, Kautz and Hatamizadeh, <i>Gated Delta Networks</i> (ICLR 2025), as in the reference. Splitting the work into a sequential state pass and a parallel output pass follows the design of flash-linear-attention (its <code>chunk_fwd_h</code> and <code>chunk_fwd_o</code>). <b>No fla code is used:</b> all kernels, including the block forward substitution, the fused preparation and the strided inputs, are our own Triton code.</p>
+<p>The chunkwise algorithm is from Yang, Kautz and Hatamizadeh, <i>Gated Delta Networks</i> (ICLR 2025), as in the reference. The rewriting on raw inputs, the inversion and both kernels are our own Triton code.</p>
 </body></html>

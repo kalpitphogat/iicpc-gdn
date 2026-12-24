@@ -2,7 +2,7 @@
 
 Kalpit · IICPC Winter AI Hackathon 2026 · GPU Inference Optimisation track
 
-Five Triton kernels for the Gated DeltaNet slots, and a fused backbone that runs decode as one CUDA graph.
+Five Triton kernels for the Gated DeltaNet slots, and a backbone with int8 weights that runs decode as a CUDA graph.
 
 ## Requirements
 - Linux with an NVIDIA GPU. Tested on an RTX 4060 Ti and a Tesla T4.
@@ -23,26 +23,27 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 | path | contents |
 |---|---|
 | `submission/solution.py` | entry point: the five kernels and `Backbone` |
-| `submission/gdnk_kernels.py` | the five slot kernels, with strided variants for the backbone |
-| `submission/gdnk_backbone.py` | the backbone |
+| `submission/gdnk_kernels.py`, `gdnk_prefill.py` | the five slot kernels, with strided variants for the backbone |
+| `submission/gdnk_backbone.py`, `gdnk_quant.py`, `gdnk_lazy.py` | the backbone: model, int8 products, deferred state writes |
 | `submission/docs/` | one-page description of each kernel and of the backbone |
 | `presentation/presentation.pdf` | final presentation |
 
-## Results (organizers' `evaluate.py`, full run, `--share-weights`)
+## Results (organizers' `evaluate.py`, full run)
 | | RTX 4060 Ti | Tesla T4 |
 |---|---|---|
-| conv1d_prefill | 26.4x | 24.9x |
-| conv1d_decode | 4.4x | 6.2x |
-| gdn_prefill | 7.4x | 2.0x |
-| gdn_decode | 5.2x | 5.1x |
-| gated_rmsnorm | 7.4x | 8.4x |
-| end-to-end | 3.00x | 4.21x |
-| top-1 agreement (limit 98%) | 98.8% | 99.5% |
+| conv1d_prefill | 26.5x | 24.9x |
+| conv1d_decode | 4.4x | 6.3x |
+| gdn_prefill | 20.0x | 2.7x |
+| gdn_decode | 5.1x | 5.1x |
+| gated_rmsnorm | 7.5x | 8.6x |
+| end-to-end | 4.86x | 4.76x |
+| top-1 agreement (limit 98%) | 98.4% | 99.0% |
 
 ## Credits
 - **Gated DeltaNet and its chunkwise algorithm:** Yang, Kautz and Hatamizadeh, *Gated Delta Networks: Improving Mamba2
   with Delta Rule*, ICLR 2025 (arXiv 2412.06464).
-- **flash-linear-attention:** the idea of splitting `gdn_prefill` into a state pass and an output pass. No code was copied.
+- **flash-linear-attention:** a speed reference during development. No code was copied.
+- **Group-wise int8 quantization** is a standard published technique; the implementation is our own.
 - **The organizers' handout:** the baseline, the evaluator, and the approach of its Triton `conv1d_decode` example.
 - **PyTorch** (cuBLAS matrix products, scaled dot-product attention, CUDA graphs) and **Triton**.
 - **Model:** Qwen/Qwen3.5-0.8B (Apache 2.0).

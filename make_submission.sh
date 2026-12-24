@@ -4,10 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 mkdir -p submission/docs presentation
+B=$(mktemp -d); python3 docs_src/fill.py results/final_u7.json results/final_t4.json "$B"; cp "$B/README.md" README.md
 render() {  # html -> pdf, each with its own Chrome profile so they can run at the same time
   local prof; prof=$(mktemp -d); rm -f "$2"
   "$CH" --headless=new --disable-gpu --no-first-run --user-data-dir="$prof" --no-pdf-header-footer \
-        --print-to-pdf="$2" "file://$PWD/docs_src/$1.html" 2>/dev/null &
+        --print-to-pdf="$2" "file://$B/$1.html" 2>/dev/null &
   local pid=$!
   for _ in $(seq 1 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
   kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf "$prof" || true
