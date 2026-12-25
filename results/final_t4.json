@@ -15,42 +15,42 @@
       "top1_strict": 0.9801401495933533,
       "positions": 1712,
       "mismatches": 17,
-      "kl_mean": 0.0008554002015375544,
-      "kl_max": 0.007366705344910921,
+      "kl_mean": 0.0008663550824745168,
+      "kl_max": 0.007375274213097042,
       "finite": true,
       "passed": true
     },
     "timing": [
       {
         "scenario": "prefill_b1_t4096",
-        "baseline_ms": 2969.266,
-        "submission_ms": 877.367,
-        "speedup": 3.4082,
+        "baseline_ms": 2554.384,
+        "submission_ms": 749.384,
+        "speedup": 3.4099,
         "unit": "ms per prefill"
       },
       {
         "scenario": "prefill_b8_t512",
-        "baseline_ms": 2596.594,
-        "submission_ms": 509.672,
-        "speedup": 5.0991,
+        "baseline_ms": 2236.163,
+        "submission_ms": 440.203,
+        "speedup": 5.0796,
         "unit": "ms per prefill"
       },
       {
         "scenario": "decode_b1_ctx512",
-        "baseline_ms": 39.658,
-        "submission_ms": 6.65,
-        "speedup": 5.9249,
+        "baseline_ms": 41.16,
+        "submission_ms": 6.588,
+        "speedup": 6.2359,
         "unit": "ms per decode step"
       },
       {
         "scenario": "decode_b32_ctx256",
-        "baseline_ms": 100.698,
-        "submission_ms": 20.04,
-        "speedup": 4.9942,
+        "baseline_ms": 94.369,
+        "submission_ms": 18.729,
+        "speedup": 5.0104,
         "unit": "ms per decode step"
       }
     ],
-    "speedup": 4.762021908056085,
+    "speedup": 4.823204483514106,
     "test_set": "data/dev_test_set.json",
     "shared_weights": false
   },
@@ -58,7 +58,7 @@
     "conv1d_prefill": {
       "provided": true,
       "passed": true,
-      "speedup": 24.89594999684639,
+      "speedup": 24.948289642256064,
       "correctness": [
         {
           "case": "shape 1x1",
@@ -224,23 +224,23 @@
       "timing": [
         {
           "shape": "1x4096",
-          "baseline_ms": 11.818,
-          "submission_ms": 0.4754,
-          "speedup": 24.8595,
+          "baseline_ms": 11.9038,
+          "submission_ms": 0.4792,
+          "speedup": 24.8393,
           "reps": 103
         },
         {
           "shape": "4x2048",
-          "baseline_ms": 23.4333,
-          "submission_ms": 0.938,
-          "speedup": 24.9826,
+          "baseline_ms": 23.6357,
+          "submission_ms": 0.9417,
+          "speedup": 25.0983,
           "reps": 56
         },
         {
           "shape": "1x16384",
-          "baseline_ms": 46.8137,
-          "submission_ms": 1.8842,
-          "speedup": 24.8459,
+          "baseline_ms": 47.2392,
+          "submission_ms": 1.8965,
+          "speedup": 24.9081,
           "reps": 29
         }
       ]
@@ -248,7 +248,7 @@
     "conv1d_decode": {
       "provided": true,
       "passed": true,
-      "speedup": 6.275073923815185,
+      "speedup": 6.321717255400152,
       "correctness": [
         {
           "case": "shape 3",
@@ -430,23 +430,23 @@
       "timing": [
         {
           "shape": "1",
-          "baseline_ms": 0.0268,
-          "submission_ms": 0.0053,
-          "speedup": 5.0482,
+          "baseline_ms": 0.0269,
+          "submission_ms": 0.0052,
+          "speedup": 5.1852,
           "reps": 600
         },
         {
           "shape": "32",
           "baseline_ms": 0.1236,
           "submission_ms": 0.0206,
-          "speedup": 5.9899,
+          "speedup": 6.0,
           "reps": 600
         },
         {
           "shape": "256",
-          "baseline_ms": 1.1103,
-          "submission_ms": 0.1359,
-          "speedup": 8.1715,
+          "baseline_ms": 1.1073,
+          "submission_ms": 0.1364,
+          "speedup": 8.1206,
           "reps": 413
         }
       ]
@@ -454,7 +454,7 @@
     "gdn_prefill": {
       "provided": true,
       "passed": true,
-      "speedup": 2.6854800003224653,
+      "speedup": 2.838210484412196,
       "correctness": [
         {
           "case": "shape 1x1",
@@ -620,31 +620,31 @@
       "timing": [
         {
           "shape": "1x4096",
-          "baseline_ms": 20.5944,
-          "submission_ms": 7.5072,
-          "speedup": 2.7433,
-          "reps": 47
+          "baseline_ms": 19.9109,
+          "submission_ms": 6.9969,
+          "speedup": 2.8457,
+          "reps": 51
         },
         {
           "shape": "4x2048",
-          "baseline_ms": 39.0752,
-          "submission_ms": 15.9068,
-          "speedup": 2.4565,
-          "reps": 26
+          "baseline_ms": 36.7039,
+          "submission_ms": 13.8145,
+          "speedup": 2.6569,
+          "reps": 27
         },
         {
           "shape": "1x16384",
-          "baseline_ms": 88.8392,
-          "submission_ms": 30.9121,
-          "speedup": 2.8739,
-          "reps": 12
+          "baseline_ms": 83.8408,
+          "submission_ms": 27.7257,
+          "speedup": 3.0239,
+          "reps": 13
         }
       ]
     },
     "gdn_decode": {
       "provided": true,
       "passed": true,
-      "speedup": 5.116834203306096,
+      "speedup": 5.4564554662438995,
       "correctness": [
         {
           "case": "shape 3",
@@ -700,12 +700,12 @@
           "metrics": [
             {
               "index": 0,
-              "rel_l2": 2.4026263010633787e-05,
-              "max_rel": 0.0005630630630630631
+              "rel_l2": 1.1116768905211514e-05,
+              "max_rel": 0.00028153153153153153
             },
             {
               "index": 1,
-              "rel_l2": 5.867238614314198e-08,
+              "rel_l2": 5.8747966099554595e-08,
               "max_rel": 1.286422645155107e-07
             }
           ]
@@ -716,12 +716,12 @@
           "metrics": [
             {
               "index": 0,
-              "rel_l2": 1.3276108707960209e-05,
+              "rel_l2": 1.3452225925427478e-05,
               "max_rel": 0.0003980891719745223
             },
             {
               "index": 1,
-              "rel_l2": 6.05343740229574e-08,
+              "rel_l2": 6.066282790216054e-08,
               "max_rel": 1.3935712884179734e-07
             }
           ]
@@ -826,31 +826,31 @@
       "timing": [
         {
           "shape": "1",
-          "baseline_ms": 0.0897,
-          "submission_ms": 0.0137,
-          "speedup": 6.5667,
-          "reps": 550
+          "baseline_ms": 0.0881,
+          "submission_ms": 0.0132,
+          "speedup": 6.6634,
+          "reps": 539
         },
         {
           "shape": "32",
-          "baseline_ms": 1.4889,
-          "submission_ms": 0.3236,
-          "speedup": 4.6013,
-          "reps": 328
+          "baseline_ms": 1.4903,
+          "submission_ms": 0.299,
+          "speedup": 4.9842,
+          "reps": 329
         },
         {
           "shape": "256",
-          "baseline_ms": 11.3211,
-          "submission_ms": 2.5534,
-          "speedup": 4.4338,
-          "reps": 72
+          "baseline_ms": 11.3602,
+          "submission_ms": 2.3224,
+          "speedup": 4.8915,
+          "reps": 73
         }
       ]
     },
     "gated_rmsnorm": {
       "provided": true,
       "passed": true,
-      "speedup": 8.579464363786208,
+      "speedup": 8.892020744200453,
       "correctness": [
         {
           "case": "shape 1",
@@ -1032,34 +1032,34 @@
       "timing": [
         {
           "shape": "16",
-          "baseline_ms": 0.0312,
-          "submission_ms": 0.0046,
-          "speedup": 6.7708,
+          "baseline_ms": 0.0313,
+          "submission_ms": 0.0045,
+          "speedup": 6.9291,
           "reps": 600
         },
         {
           "shape": "4096",
-          "baseline_ms": 0.1077,
+          "baseline_ms": 0.1073,
           "submission_ms": 0.0169,
-          "speedup": 6.3769,
+          "speedup": 6.3605,
           "reps": 600
         },
         {
           "shape": "65536",
-          "baseline_ms": 2.3843,
-          "submission_ms": 0.2132,
-          "speedup": 11.1825,
-          "reps": 313
+          "baseline_ms": 2.3917,
+          "submission_ms": 0.202,
+          "speedup": 11.8391,
+          "reps": 315
         },
         {
           "shape": "262144",
-          "baseline_ms": 9.3514,
-          "submission_ms": 0.8333,
-          "speedup": 11.2215,
+          "baseline_ms": 9.4108,
+          "submission_ms": 0.7854,
+          "speedup": 11.9816,
           "reps": 121
         }
       ]
     }
   },
-  "wall_seconds": 195.4
+  "wall_seconds": 178.1
 }

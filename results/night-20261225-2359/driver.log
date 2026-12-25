@@ -1,0 +1,6 @@
+12-24 13:16:28 start ['facts', 'final_1', 'final_2', 'final_3'] until 12-25 03:16
+12-24 17:19:17 facts exit 0, 12 s, idle-GPU
+12-24 17:22:32 final_1 exit 0, 85 s, idle-GPU
+12-24 17:25:46 final_2 exit 0, 85 s, idle-GPU
+12-24 17:29:01 final_3 exit 0, 85 s, idle-GPU
+12-24 17:30:31 finished; not run: []

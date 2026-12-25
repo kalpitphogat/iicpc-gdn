@@ -1,5 +1,5 @@
 {
-  "submission": "/dev/shm/.k.spdmb_su/sub",
+  "submission": "/dev/shm/.k.c5zg17qd/sub",
   "kernels_provided": [
     "conv1d_prefill",
     "conv1d_decode",
@@ -11,46 +11,46 @@
   "gpu": "NVIDIA GeForce RTX 4060 Ti",
   "e2e": {
     "correctness": {
-      "top1": 0.9836448431015015,
-      "top1_strict": 0.9684579372406006,
+      "top1": 0.9824765920639038,
+      "top1_strict": 0.9702102541923523,
       "positions": 1712,
-      "mismatches": 28,
-      "kl_mean": 0.0016417527835585004,
-      "kl_max": 0.01243359956604161,
+      "mismatches": 30,
+      "kl_mean": 0.001649089407564451,
+      "kl_max": 0.02152414990505265,
       "finite": true,
       "passed": true
     },
     "timing": [
       {
         "scenario": "prefill_b1_t4096",
-        "baseline_ms": 605.658,
-        "submission_ms": 95.366,
-        "speedup": 6.3518,
+        "baseline_ms": 605.715,
+        "submission_ms": 90.971,
+        "speedup": 6.6593,
         "unit": "ms per prefill"
       },
       {
         "scenario": "prefill_b8_t512",
-        "baseline_ms": 592.426,
-        "submission_ms": 86.567,
-        "speedup": 6.844,
+        "baseline_ms": 589.081,
+        "submission_ms": 82.862,
+        "speedup": 7.1146,
         "unit": "ms per prefill"
       },
       {
         "scenario": "decode_b1_ctx512",
-        "baseline_ms": 12.002,
-        "submission_ms": 4.041,
-        "speedup": 2.9597,
+        "baseline_ms": 11.692,
+        "submission_ms": 3.829,
+        "speedup": 3.0524,
         "unit": "ms per decode step"
       },
       {
         "scenario": "decode_b32_ctx256",
-        "baseline_ms": 31.657,
-        "submission_ms": 7.319,
-        "speedup": 4.328,
+        "baseline_ms": 31.71,
+        "submission_ms": 6.907,
+        "speedup": 4.5946,
         "unit": "ms per decode step"
       }
     ],
-    "speedup": 4.857753128063372,
+    "speedup": 5.077115640244799,
     "test_set": "data/dev_test_set.json",
     "shared_weights": false
   },
@@ -58,7 +58,7 @@
     "conv1d_prefill": {
       "provided": true,
       "passed": true,
-      "speedup": 26.465316305267066,
+      "speedup": 26.494488415744677,
       "correctness": [
         {
           "case": "shape 1x1",
@@ -224,23 +224,23 @@
       "timing": [
         {
           "shape": "1x4096",
-          "baseline_ms": 11.1471,
+          "baseline_ms": 11.1488,
           "submission_ms": 0.428,
-          "speedup": 26.0427,
+          "speedup": 26.0466,
           "reps": 106
         },
         {
           "shape": "4x2048",
-          "baseline_ms": 22.2986,
-          "submission_ms": 0.8418,
-          "speedup": 26.49,
+          "baseline_ms": 22.2956,
+          "submission_ms": 0.8404,
+          "speedup": 26.5302,
           "reps": 58
         },
         {
           "shape": "1x16384",
-          "baseline_ms": 44.5724,
-          "submission_ms": 1.6588,
-          "speedup": 26.8697,
+          "baseline_ms": 44.5778,
+          "submission_ms": 1.6563,
+          "speedup": 26.9138,
           "reps": 30
         }
       ]
@@ -248,7 +248,7 @@
     "conv1d_decode": {
       "provided": true,
       "passed": true,
-      "speedup": 4.370392239384662,
+      "speedup": 4.372326426928433,
       "correctness": [
         {
           "case": "shape 3",
@@ -432,21 +432,21 @@
           "shape": "1",
           "baseline_ms": 0.0174,
           "submission_ms": 0.0041,
-          "speedup": 4.25,
+          "speedup": 4.2578,
           "reps": 600
         },
         {
           "shape": "32",
-          "baseline_ms": 0.0738,
+          "baseline_ms": 0.0737,
           "submission_ms": 0.0184,
-          "speedup": 4.0017,
-          "reps": 583
+          "speedup": 4.0,
+          "reps": 584
         },
         {
           "shape": "256",
           "baseline_ms": 0.6383,
           "submission_ms": 0.13,
-          "speedup": 4.9082,
+          "speedup": 4.9078,
           "reps": 438
         }
       ]
@@ -454,7 +454,7 @@
     "gdn_prefill": {
       "provided": true,
       "passed": true,
-      "speedup": 19.986738674045256,
+      "speedup": 19.967610006480317,
       "correctness": [
         {
           "case": "shape 1x1",
@@ -620,23 +620,23 @@
       "timing": [
         {
           "shape": "1x4096",
-          "baseline_ms": 12.3853,
-          "submission_ms": 0.6178,
-          "speedup": 20.0466,
+          "baseline_ms": 12.3894,
+          "submission_ms": 0.6195,
+          "speedup": 19.9983,
           "reps": 97
         },
         {
           "shape": "4x2048",
-          "baseline_ms": 22.2188,
+          "baseline_ms": 22.2158,
           "submission_ms": 1.2186,
-          "speedup": 18.2336,
+          "speedup": 18.2312,
           "reps": 57
         },
         {
           "shape": "1x16384",
-          "baseline_ms": 51.2723,
-          "submission_ms": 2.3473,
-          "speedup": 21.843,
+          "baseline_ms": 51.1929,
+          "submission_ms": 2.3444,
+          "speedup": 21.8358,
           "reps": 26
         }
       ]
@@ -644,7 +644,7 @@
     "gdn_decode": {
       "provided": true,
       "passed": true,
-      "speedup": 5.148261417749228,
+      "speedup": 5.154313705193144,
       "correctness": [
         {
           "case": "shape 3",
@@ -827,30 +827,30 @@
         {
           "shape": "1",
           "baseline_ms": 0.0625,
-          "submission_ms": 0.0103,
-          "speedup": 6.081,
+          "submission_ms": 0.0102,
+          "speedup": 6.1,
           "reps": 587
         },
         {
           "shape": "32",
-          "baseline_ms": 1.2134,
+          "baseline_ms": 1.2143,
           "submission_ms": 0.2714,
-          "speedup": 4.4717,
+          "speedup": 4.475,
           "reps": 332
         },
         {
           "shape": "256",
-          "baseline_ms": 10.5493,
-          "submission_ms": 2.1023,
-          "speedup": 5.018,
-          "reps": 76
+          "baseline_ms": 10.5503,
+          "submission_ms": 2.1032,
+          "speedup": 5.0164,
+          "reps": 77
         }
       ]
     },
     "gated_rmsnorm": {
       "provided": true,
       "passed": true,
-      "speedup": 7.475584163537209,
+      "speedup": 7.363104131488393,
       "correctness": [
         {
           "case": "shape 1",
@@ -1032,10 +1032,10 @@
       "timing": [
         {
           "shape": "16",
-          "baseline_ms": 0.0212,
+          "baseline_ms": 0.0205,
           "submission_ms": 0.0035,
-          "speedup": 6.1481,
-          "reps": 599
+          "speedup": 5.8716,
+          "reps": 598
         },
         {
           "shape": "4096",
@@ -1046,20 +1046,20 @@
         },
         {
           "shape": "65536",
-          "baseline_ms": 2.1208,
-          "submission_ms": 0.2079,
-          "speedup": 10.2023,
-          "reps": 303
+          "baseline_ms": 2.1197,
+          "submission_ms": 0.2106,
+          "speedup": 10.0669,
+          "reps": 313
         },
         {
           "shape": "262144",
           "baseline_ms": 8.7562,
-          "submission_ms": 0.809,
-          "speedup": 10.8238,
+          "submission_ms": 0.81,
+          "speedup": 10.8103,
           "reps": 124
         }
       ]
     }
   },
-  "wall_seconds": 81.8
+  "wall_seconds": 82.7
 }

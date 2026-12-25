@@ -38,7 +38,8 @@ json.dump({"id": "kalpitphogat/iicpc-gdn-t4", "title": "iicpc-gdn-t4", "code_fil
            "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_internet": True,
            "dataset_sources": [], "competition_sources": [], "kernel_sources": []}, open(f"{k}/kernel-metadata.json", "w"))
 PY
-python3 -m kaggle kernels push -p "$K" --accelerator NvidiaTeslaT4 2>&1 | tail -2
+PUSH=$(python3 -m kaggle kernels push -p "$K" --accelerator NvidiaTeslaT4 2>&1); echo "$PUSH" | tail -3 | cut -c1-300
+echo "$PUSH" | grep -q "successfully pushed" || { echo "PUSH FAILED: nothing was started"; exit 1; }
 echo "waiting for the Kaggle run ..."
 [ "${2:-}" = nowait ] && { echo "pushed; fetch later with ./kaggle.sh fetch"; exit 0; }
 for i in $(seq 1 240); do

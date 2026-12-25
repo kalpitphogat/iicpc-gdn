@@ -33,11 +33,11 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 |---|---|---|
 | conv1d_prefill | 26.5x | 24.9x |
 | conv1d_decode | 4.4x | 6.3x |
-| gdn_prefill | 20.0x | 2.7x |
-| gdn_decode | 5.1x | 5.1x |
-| gated_rmsnorm | 7.5x | 8.6x |
-| end-to-end | 4.86x | 4.76x |
-| top-1 agreement (limit 98%) | 98.4% | 99.0% |
+| gdn_prefill | 20.0x | 2.8x |
+| gdn_decode | 5.2x | 5.5x |
+| gated_rmsnorm | 7.4x | 8.9x |
+| end-to-end | 5.08x | 4.82x |
+| top-1 agreement (limit 98%) | 98.2% | 99.0% |
 
 ## Credits
 - **Gated DeltaNet and its chunkwise algorithm:** Yang, Kautz and Hatamizadeh, *Gated Delta Networks: Improving Mamba2

@@ -10,11 +10,10 @@
 
 ## Current version (2026-12-24)
 - All documents take their numbers from `results/final_u7.json` and `results/final_t4.json` (`docs_src/fill.py`, run by `make_submission.sh`).
-  They hold the overnight results of the build just before the last tuning; replace them with `final_*.idle-GPU.json`
-  (`./night/night.sh collect`) and the T4 `score.json` (`./kaggle.sh fetch`), then rebuild.
+  Final code, idle RTX 4060 Ti, three full runs: 5.07 / 5.08 / 5.10x. Final code on a Kaggle T4, two full runs: 4.85 / 4.82x.
+- On a T4, 64 x 4096 peaks at 13.7 GiB with shared weights (15 GB card), so that size would be tight there with a private weight copy.
 - `gdnk_prefill.py`: gdn_prefill in two kernels on the raw inputs (20x). `gdnk_quant.py`: int8 products, groups of 64, fp16 scales.
   `gdnk_lazy.py`: recurrent state written back every 8th decode step.
-- Idle RTX 4060 Ti: 4.82 / 4.83 / 4.86x before tuning, 5.08x with the tuned settings.
 - Accuracy: 98.44% top-1 over 1.25 M random-shape WikiText positions; organizers' text 98.5%, WikiText 98.5%, code 98.9% (34k each).
 - The fuzz test's 39 out-of-memory messages on user7 came from our own 40% memory cap; the T4 run had none.
 
