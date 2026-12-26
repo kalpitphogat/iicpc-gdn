@@ -33,6 +33,11 @@ class CParams(ctypes.Structure):
                                     "timeout_us", "fault")])
 
 
+def words(t):
+    """The bf16 values of a buffer of activation words."""
+    return (t & 0xffff).to(torch.int32).bitwise_left_shift(16).view(torch.float32).to(torch.bfloat16)
+
+
 def load_emulator():
     """The kernel source compiled for the CPU with g++."""
     src = [os.path.join(HERE, f) for f in ("emu.cpp", "host_emu.h", "mega_b1.cu")]

@@ -1,11 +1,13 @@
-"""CPU checks of mega_b1.cu, without a GPU: python cpu_check.py [part ...]   (parts: model blocks long fault stream full)
+"""CPU checks of mega_b1.cu, without a GPU: python cpu_check.py [part ...]   (parts: layer model blocks long fault stream full)
 
+layer   one layer of each kind from identical states: every stage's output against the plain PyTorch stages, tight limits
 model   random weights that int8 and bf16 both hold exactly: the kit's model, a plain PyTorch model of the stages (below) and
         the kernel source in the emulator, step by step
 blocks  the same steps with 1 to 40 blocks and random schedules must give bitwise equal logits and states
 long    a long context (many attention splits per block)      fault   a word that never arrives must end in an error, not a hang
 stream  the streaming test kernel                             full    24 layers and the whole vocabulary, one normal and one flush step
 """
+import copy
 import os
 import sys
 import time
@@ -36,10 +38,11 @@ def dims(types, vocab):
 def weights(d, seed=0):
     g = torch.Generator().manual_seed(seed)
 
-    def w(n, k):                                     # int8 x 2^-11 with 127 in every group of 64: exact in int8 and in bf16
+    def w(n, k):                                     # int8 x 2^-10..-12 with 127 in every group of 64: exact in int8 and bf16
         q = torch.randint(-127, 128, (n, k), generator=g, dtype=torch.int8)
         q[:, ::64] = 127
-        return q.to(BF) * 2.0 ** -11
+        e = torch.randint(-12, -9, (n, k // 64), generator=g).float()
+        return q.to(BF) * torch.exp2(e).to(BF).repeat_interleave(64, 1)
 
     r = lambda *s, f=0.1: (torch.randn(*s, generator=g) * f).to(BF)
     W = {"embed_tokens.weight": w(d.vocab, 1024), "norm.weight": r(1024)}
@@ -63,7 +66,7 @@ class Plain:
     """The stages of the kernel in plain PyTorch: same order, same bf16 roundings, deferred state writes. For reading and checking."""
 
     def __init__(self, bb, st):
-        self.bb, self.st = bb, st
+        self.bb, self.st, self.rec = bb, st, {}                             # rec: the last layer's stage outputs
 
     def mv(self, W, x):
         w = W.w.float() * (W.s.float() / W.mul).repeat_interleave(64, 1)
@@ -94,6 +97,7 @@ class Plain:
             S[:] = Sd + torch.einsum("hik,hiv->hkv", Kh, Dh) + k[:, :, None] * dl[:, None, :]
         else:
             hi.k[:, n], hi.d[:, n], hi.g[:, n] = k, dl, Gt
+        self.rec |= dict(projl=torch.cat([(y * torch.sigmoid(y)).to(BF), p[6144:]]), corel=o.to(BF).view(-1))
         return (o * torch.rsqrt(o.square().mean(1, True) + 1e-6) * L["norm_w"] * (z * torch.sigmoid(z))).to(BF).view(-1)   # stage 2, input
 
     def attn(self, i, L, p, pos):
@@ -111,22 +115,33 @@ class Plain:
         q = prep(q, L["qn"])
         st.kc[i][0, :, pos], st.vc[i][0, :, pos] = prep(k, L["kn"]).to(BF), v
         K, V = st.kc[i][0, :, :pos + 1].float(), st.vc[i][0, :, :pos + 1].float()
-        w = torch.softmax(torch.einsum("gqd,gnd->gqn", q.view(2, 4, 256), K) / 16, -1)
-        return (b(torch.einsum("gqn,gnd->gqd", w, V).reshape(8, 256)) * b(torch.sigmoid(gate))).to(BF).view(-1)
+        sc = torch.einsum("gqd,gnd->gqn", q.view(2, 4, 256), K) / 16
+        m = torch.cat([x.cummax(2).values for x in                          # running maximum per half split of 32 keys, as online softmax
+                       [torch.stack([h.amax(2) for h in sp.split(32, 2)], 2) for sp in sc.split(64, 2)]], 2)
+        m = m.repeat_interleave(32, 2)[..., :pos + 1]
+        w, top = torch.exp(sc - m), torch.exp(m - sc.amax(2, True))         # weights rounded to bf16 against that maximum
+        o = torch.einsum("gqn,gnd->gqd", b(w) * top, V) / (w * top).sum(2, True)
+        y = (b(o.reshape(8, 256)) * b(torch.sigmoid(gate))).to(BF).view(-1)
+        self.rec |= dict(projl=p, attnl=y)
+        return y
 
-    def step(self, flush):
+    def step(self, flush, layers=None):
         bb, st = self.bb, self.st
         pos, n = int(st.pos), int(st.n)
         h = bb.embed[st.ids[0]]
-        for i, L in enumerate(bb.layers):
+        for i in range(len(bb.layers)) if layers is None else layers:
+            L = bb.layers[i]
             p = self.mv(L["proj"], self.norm(h, L["in_w"]))
             y = self.gdn(i, L, p, n, flush) if L["gdn"] else self.attn(i, L, p, pos)
             h = (h.float() + self.mv(L["out"] if L["gdn"] else L["o"], y).float()).to(BF)
             g, u = self.mv(L["gu"], self.norm(h, L["post_w"])).float().chunk(2)
             y = ((g * torch.sigmoid(g)).to(BF).float() * u).to(BF)
             h = (h.float() + self.mv(L["down"], y).float()).to(BF)
+            self.rec |= dict(actl=y, hl=h)
         st.pos += 1
         st.n.fill_(0 if flush else n + 1)
+        if layers is not None:
+            return self.rec
         return self.mv(bb.head, self.norm(h, bb.final_w))[None]
 
 
@@ -188,6 +203,34 @@ def run(bb, st, ids, T, steps, blocks, seed=0, **kw):
     return out
 
 
+def part_layer():
+    T, warm = 62, 5
+    d, kit, bb, ids, cache = setup([LIN, ATT], 500, T, 16, 21)
+    for i, kind in ((0, "Gated DeltaNet"), (1, "attention")):
+        for flush in (False, True) if i == 0 else (False,):
+            a = fresh(bb, cache, T, T + 16)
+            p = Plain(bb, a)
+            for j in range(7 if flush else warm):    # build up a history with the plain stages, then copy the state
+                a.ids.copy_(ids[:, T + j])
+                p.step(False)
+            b = copy.deepcopy(a)
+            m = mega_b1.prepare(bb, blocks=5)
+            m.launch(m.params(b, flush, first=i, layers=1, head=False))
+            m.check()
+            p.step(flush, [i])
+            r = []
+            for k, x in p.rec.items():
+                if k in ("corel", "attnl") and k != ("attnl" if i else "corel"):
+                    continue
+                y = mega_b1.words(m.words[k])[:x.numel()]
+                r.append((k, rel(y, x), (y == x).float().mean().item()))
+            exact = all(q == 1 for k, _, q in r if k not in ("actl", "hl"))   # then the later stages must agree as well
+            st = [rel(u, v) for u, v in zip(tensors(b), tensors(a)) if u.is_floating_point()]
+            # a last-bit flip early in the layer spreads through the later products, so those have a wider limit
+            ok = all(e < (5e-3 if k in ("actl", "hl") else 4e-4) and (q > 0.99 or not exact) for k, e, q in r) and max(st) < 2e-4 and int(b.pos) == int(a.pos) and int(b.n) == int(a.n)
+            say(f"{kind} layer{', flush' if flush else ''}", ok, ", ".join(f"{k} {e:.0e} ({100 * q:.1f}% equal)" for k, e, q in r) + f"; states {max(st):.0e}")
+
+
 def part_model():
     T, steps = 58, 18                                # crosses a 64-key split and two flushes
     d, kit, bb, ids, cache = setup([LIN, ATT, LIN], 1000, T, steps)
@@ -203,7 +246,6 @@ def part_model():
     say("plain PyTorch stages vs kit model", pk < 0.02, f"logits rel. error {pk:.1e}, top-1 {top(p, k)}/{steps}")
     say("kernel (emulated) vs kit model", ek < 0.02, f"logits rel. error {ek:.1e}, top-1 {top(em, k)}/{steps}")
     say("kernel (emulated) vs plain stages", ep < 0.02, f"logits rel. error {ep:.1e}, top-1 {top(em, p)}/{steps}")
-    i = 0
     s = max(rel(b.ssm[i], a.ssm[i]) for i in b.ssm)
     c = max(rel(b.conv[i], a.conv[i]) for i in b.conv)
     kv = max(rel(b.kc[i], a.kc[i]) + rel(b.vc[i], a.vc[i]) for i in b.kc)
@@ -288,7 +330,7 @@ def part_full():
 if __name__ == "__main__":
     torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))
     with torch.no_grad():
-        for p in sys.argv[1:] or ["model", "blocks", "long", "fault", "stream", "full"]:
+        for p in sys.argv[1:] or ["layer", "model", "blocks", "long", "fault", "stream", "full"]:
             t0 = time.time()
             globals()["part_" + p]()
             print(f"  ({p}: {time.time() - t0:.0f} s)", flush=True)
