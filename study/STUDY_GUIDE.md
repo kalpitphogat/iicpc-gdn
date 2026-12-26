@@ -528,7 +528,7 @@ Larger tests: 98.4% on 1.25 million WikiText positions with random batch shapes 
 ## 10. What is yours and what is credited
 
 **Credited:**
-- Gated DeltaNet and the chunkwise (WY) algorithm: Yang, Kautz, Hatamizadeh, ICLR 2025 (arXiv 2412.06464).
+- Gated DeltaNet and the chunkwise (WY) algorithm: the paper *Gated Delta Networks*, ICLR 2025 (arXiv 2412.06464); its authors are credited in `README.md`.
 - Group-wise int8 quantization: a standard published technique.
 - conv1d_decode approach: the organisers' Triton example.
 - PyTorch (cuBLAS, scaled dot-product attention, CUDA graphs) and Triton.
