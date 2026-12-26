@@ -18,6 +18,7 @@ start() {
 }
 case "${1:-status}" in
   start) start False "${2:-8.6}" ;;
+  b1) start False "${2:-9}" "'b1'" ;;                    # batch-1 decode experiments
   smoke) start True 0.2 ;;
   final) start False "${2:-14}" True ;;                 # only the final timings, on an idle GPU
   status) S "cat $R/STATUS $R/driver.log; echo; tail -n 40 $R/results.txt 2>/dev/null; echo; echo \"RAM folders: \$(ls -d /dev/shm/.k.* 2>/dev/null | wc -l)\"" ;;

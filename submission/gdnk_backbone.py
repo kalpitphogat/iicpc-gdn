@@ -10,6 +10,7 @@ import torch.nn.functional as F
 import triton
 import triton.language as tl
 
+from gdnk_b1 import gdn1, gemv_norm
 from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided)
 from gdnk_lazy import PERIOD, History, gdn_decode_lazy
 from gdnk_prefill import gdn_prefill_wy
@@ -228,6 +229,9 @@ def mm(x, W, small=False):
         return F.linear(x, W)
     return F.linear(x.to(W.dtype), W).to(x.dtype)
 
+MERGED_B1 = False         # batch-1 decode with merged kernels (gdnk_b1.py): False, "all", "norm" (all but the GDN core) or "gdn" (only that)
+
+
 class _State:
     """Everything one batch shape needs, at fixed addresses (so a captured decode graph stays valid)."""
 
@@ -313,9 +317,13 @@ class Backbone:
         self.st = None
 
     # ------------------------------------------------------------------ mixers
-    def _gdn(self, i, L, x, st, B, T):
+    def _gdn(self, i, L, x, st, B, T, proj=None):
         PS = L["proj"].shape[0]
-        proj = mm(x, L["proj"], T == 0)                                   # [B*T, C + 2048 + 16 + 16]
+        if proj is None:
+            proj = mm(x, L["proj"], T == 0)                               # [B*T, C + 2048 + 16 + 16]
+        if T == 0 and B == 1 and MERGED_B1 in ("all", "gdn"):
+            y = gdn1(proj, L, st.conv[i], st.ssm[i], st.hist[i], st.n, st.flush, self.d.eps, (self.z_off, self.b_off, self.a_off))
+            return mm(y, L["out"], True)
         a, b = proj[:, self.a_off:], proj[:, self.b_off:]
         if T == 0:                                                      # decode
             y = conv1d_decode_strided(proj, PS, B, st.conv[i], L["conv_w"])
@@ -328,11 +336,12 @@ class Backbone:
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
         return mm(yn.view(M, H * D), L["out"], T == 0)
 
-    def _attn(self, i, L, x, st, B, T):
+    def _attn(self, i, L, x, st, B, T, proj=None):
         d = self.d
         NH, NKV, HD = d.n_heads, d.n_kv_heads, d.head_dim
         PS = L["proj"].shape[0]
-        proj = mm(x, L["proj"], T == 0)                                   # [M, NH*2*HD + 2*NKV*HD]
+        if proj is None:
+            proj = mm(x, L["proj"], T == 0)                               # [M, NH*2*HD + 2*NKV*HD]
         M = proj.shape[0]
         q = torch.empty(M, NH, HD, device=proj.device, dtype=proj.dtype)
         _attn_prep_kernel[(M, NH + NKV)](proj, PS, L["qn"], L["kn"], self.inv_freq, st.pos, q, st.kc[i], st.vc[i],
@@ -366,11 +375,27 @@ class Backbone:
             x = add_rmsnorm(h, y, self.final_w if last else self.layers[i + 1]["in_w"], eps, q8 and not last)
         return x
 
+    def _step1(self, h, st):
+        """One batch-1 decode step with the merged kernels (gdnk_b1.py)."""
+        eps, d = self.d.eps, None
+        w8 = lambda W: W.q if isinstance(W, DualWeight) else W
+        for i, L in enumerate(self.layers):
+            proj, h = gemv_norm(h, d, L["in_w"], w8(L["proj"]), eps, "proj")
+            if L["gdn"]:
+                d = self._gdn(i, L, None, st, 1, 0, proj)
+            else:
+                d = self._attn(i, L, None, st, 1, 0, proj)
+            y, h = gemv_norm(h, d, L["post_w"], w8(L["gu"]), eps, "gu")
+            d = mm(y, L["down"], True)
+        return gemv_norm(h, d, self.final_w, w8(self.head), eps, "head")[0]
+
     def _decode_step(self, st, flush):
         st.flush = flush
         h = F.embedding(st.ids, self.embed)
-        x = self._layers(h, st, st.B, 0)
-        logits = mm(x, self.head, True)
+        if st.B == 1 and MERGED_B1 in ("all", "norm"):
+            logits = self._step1(h, st)
+        else:
+            logits = mm(self._layers(h, st, st.B, 0), self.head, True)
         st.pos.add_(1)
         if flush:
             st.n.zero_()
