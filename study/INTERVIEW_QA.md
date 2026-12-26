@@ -133,7 +133,7 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 *Follow-up: what would you do to get margin?* "Keep the LM head, or a few sensitive matrices, in higher precision. It costs decode speed. I would measure that trade before choosing."
 
 **38. What changes on an H100?**
-"Capability 9.0, so it takes the same path as my 4060 Ti: int8, bf16, 32-token chunks. I have not run it there. Much more bandwidth and many more SMs mean small kernels become limited by launch and start-up cost, so speedups could be lower. Block sizes and warp counts were tuned on a 4060 Ti and need re-tuning. int8 tensor-core behaviour through Triton on Hopper is something I must check."
+"Capability 9.0, so it takes the same path as my 4060 Ti: int8, bf16, 32-token chunks. The kernels compile for it, but I have not run them there. Much more bandwidth and many more SMs mean small kernels become limited by launch and start-up cost, so speedups could be lower. Block sizes and warp counts were tuned on a 4060 Ti and need re-tuning. int8 tensor-core behaviour through Triton on Hopper is something I must check."
 
 **39. Did you specialize for the benchmark?**
 "No. Only the model's fixed sizes: 16 heads, 128, 6144, width 4. Batch and length are free. Nothing is cached between calls. But the launch settings were tuned by timing the benchmark shapes, which the rules allow."

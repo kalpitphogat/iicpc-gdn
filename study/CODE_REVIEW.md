@@ -4,7 +4,7 @@ Reviewed as the organisers' reviewer would: `submission/` and `docs_src/` agains
 
 **Short verdict:** I found no wrong result for B 1–64 and T 1–4096, no result caching, no input detection and no changed PyTorch flags. The serious problems are accuracy margin, one packaging trap and some claims in the PDFs.
 
-How I looked: reading the code; `study/check_math.py` (formulas in fp64); `study/check_interp.py` (the real kernels on CPU, small shapes only); the committed result files. **Nothing was run on a GPU.**
+How I looked: reading the code; `study/check_math.py` (formulas in fp64); `study/check_interp.py` (the real kernels on CPU, small shapes only); the committed result files. `study/check_compile.py` (compile only). **Nothing was run on a GPU.**
 
 ---
 
@@ -40,7 +40,9 @@ How I looked: reading the code; `study/check_math.py` (formulas in fp64); `study
 - **Where:** `gdnk_quant.py:88` (`_gemm_w8a8`, int8 `tl.dot` with int32 output), launch settings in `gdnk_quant.py:14`, `gdnk_prefill.py` `CFG`.
 - **What:** any GPU with capability ≥ 8.0 takes the int8 path. It has only run on a 4060 Ti (8.9).
 - **Why it matters:** if a kernel fails to compile on sm_80 or sm_90 (shared memory, instruction support), the backbone fails completely.
-- **Proposed fix:** compile every kernel for sm_80 and sm_90 (no such GPU is needed with Triton's compiler API, but check that it is the same Triton version). Run `evaluate.py --quick` on one if you can rent it.
+- **Already done on CPU:** `study/check_compile.py` compiles the backbone's and slots' Triton kernels with Triton 3.6.0 for sm_75, 80, 89 and 90: no failures (`_gemm_w8a8` does not compile for sm_75, and the T4 path never launches it). Attention sizes were assumed.
+- **Still open:** nothing was run on A100 or H100, and the launch settings are untuned there.
+- **Proposed fix:** run `evaluate.py --quick` on one if you can rent it.
 - **Unsure:** this is a risk, not a known failure.
 
 ---
