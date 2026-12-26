@@ -74,7 +74,7 @@ flush writes 18.9 / 8 = 2.4 MB: **819 MB**. At 288 GB/s that is 2.84 ms.
 1. **`cp.async` / `prefetch.L2` may not keep DRAM busy.** Stage 1 shows it: the "flag barrier" lines should come close to "no barrier".
 2. **Latency under load.** Many polling threads share the memory path with the weight stream. The nap is 32 ns; tune it if waits dominate.
 3. **Memory ordering** cannot be checked by the emulator. The argument above relies on value dependencies only.
-4. Few SMs with a small L2 (RTX 3060: 3 MB) leave a 36 KB window; the gain may vanish there.
+4. Few SMs with a small L2 (RTX 3060: 3 MB) leave a window of about 37 KB; the gain may vanish there.
 5. A 1-SM reservation by another process (MPS) makes the launch fail or time out. The caller must then fall back to the current path.
 6. Registers are at the limit; the few spills are read back from memory at a cost not known yet.
 7. The final submission would need `nvcc` on the scoring machine, so the current decode must stay as the fallback.
