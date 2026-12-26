@@ -485,7 +485,7 @@ Each output is compared with `reference.py` (fp32) on tiny shapes, odd shapes, b
 - **relative L2 error** = length of (ours − ref) ÷ length of ref: the average error;
 - **max relative error** = largest single difference ÷ largest value in ref: the worst error.
 
-Conv states must be exact. All our cases pass. The evaluator also checks that inputs were not changed, and that outputs change when inputs change (no caching).
+Conv states must be exact. All our cases pass. (`study/check_interp.py` also runs the real kernels on a CPU for small shapes.) The evaluator also checks that inputs were not changed, and that outputs change when inputs change (no caching).
 
 ### Backbone
 
