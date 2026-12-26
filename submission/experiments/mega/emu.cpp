@@ -8,4 +8,4 @@ extern "C" int emu_launch(const Params* P, int grid, int seed, int sync) {
     if (sync < 0) step_body(*P, *b.smem, b.sink); else stream_body(*P, *b.smem, b.sink, sync);
   });
 }
-extern "C" long long emu_naps() { return (long long)emu::naps; }
+extern "C" void emu_late(int on) { emu::late = on; }                       // one block is not resident until the others are gone

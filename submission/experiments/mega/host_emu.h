@@ -45,7 +45,7 @@ inline Fiber* cur;
 inline void* sched_sp;
 inline int grid;
 inline u64 clock_ns = 1000, rng = 1, naps = 0;
-inline bool broken = false;
+inline bool broken = false, late = false;                                   // late: the last block starts after all others have ended
 inline std::function<void()> body;
 constexpr size_t STACK = 64 * 1024;
 
@@ -98,6 +98,7 @@ inline int run(int nblocks, u64 seed, std::function<void()> f) {
     bool any = false;
     for (int k = 0; k < nw && !any; k++) {
       const int w = (start + k) % nw;
+      if (late && w >= nw - NT / 32 && left > NT) continue;
       for (int i = w * 32; i < w * 32 + 32; i++)
         if (fibers[i].state == READY) {
           any = true;

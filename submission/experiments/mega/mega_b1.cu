@@ -443,7 +443,7 @@ FN void attn_op(const Params& P, const Layer& L, Smem& s, u32 e, u32 e32, int po
         const int key = key0 + j;
         float k[8];
         UNROLL for (int c = 0; c < 4; c++) { const u32 w = (&kq[j].x)[c]; k[2 * c] = asf(w << 16); k[2 * c + 1] = asf(w & 0xffff0000u); }
-        if (key == pos) UNROLL for (int c = 0; c < 8; c++) k[c] = a.kn[8 * lane + c];
+        if (key == pos) { UNROLL for (int c = 0; c < 8; c++) k[c] = a.kn[8 * lane + c]; }
         UNROLL for (int i = 0; i < QPK; i++) {
           const float4 qa = *(const float4*)(a.q[i] + 8 * lane), qb = *(const float4*)(a.q[i] + 8 * lane + 4);
           const float dot = warp_sum(qa.x * k[0] + qa.y * k[1] + qa.z * k[2] + qa.w * k[3] + qb.x * k[4] + qb.y * k[5] + qb.z * k[6] + qb.w * k[7]);
@@ -465,7 +465,7 @@ FN void attn_op(const Params& P, const Layer& L, Smem& s, u32 e, u32 e32, int po
       UNROLL for (int j = 0; j < 8; j++) {
         float v[8];
         UNROLL for (int c = 0; c < 4; c++) { const u32 w = (&vq[j].x)[c]; v[2 * c] = asf(w << 16); v[2 * c + 1] = asf(w & 0xffff0000u); }
-        if (key0 + j == pos) UNROLL for (int c = 0; c < 8; c++) v[c] = a.vn[8 * lane + c];
+        if (key0 + j == pos) { UNROLL for (int c = 0; c < 8; c++) v[c] = a.vn[8 * lane + c]; }
         UNROLL for (int i = 0; i < QPK; i++) {
           const float w = a.wt[warp * 8 + j][i];
           UNROLL for (int c = 0; c < 8; c++) acc[i][c] += w * v[c];
@@ -629,10 +629,10 @@ FN void step_body(const Params& P, Smem& s, char* sink) {
   const int pos = *P.pos, n = *P.n;
   const u32 e32 = *P.step * EPOCHS + 1;                                    // epoch of the first op; never 0 modulo EPOCHS
   const long long id = P.ids[0];
-  if (t == 0) { s.prog = 0; s.stop = 0; s.quit = 0; }
+  if (t == 0) { s.prog = 0; s.stop = 0; s.quit = ldr(P.err) != 0; }        // one thread reads it: all must take the same branch
   sync_all();
   const bool bad = pos < 0 || pos >= P.ml || (pos + KSPLIT) / KSPLIT > MAXSPLIT || n < 0 || n > NHIST || id < 0 || nblk() > HID / 2;
-  if (bad || ldr(P.err)) {                                                 // the same in every block; an earlier failure also lands here
+  if (bad || s.quit) {                                                     // also: an earlier launch, or the other blocks, have failed
     if (bad && t == 0) set_err(P.err, 2u);
     if (warp < NW) fail_logits(P);
     return;
@@ -737,9 +737,10 @@ FN void step_body(const Params& P, Smem& s, char* sink) {
 // product (counter with timeout), 2 the same barrier made of one epoch word per block.
 FN void stream_body(const Params& P, Smem& s, char* sink, int sync) {
   const int t = tid(), warp = t >> 5, lane = t & 31;
-  if (t == 0) { s.prog = 0; s.stop = 0; s.quit = 0; }
+  if (t == 0) { s.prog = 0; s.stop = 0; s.quit = ldr(P.err) != 0; }
   sync_all();
-  if (ldr(P.err)) return;
+  if (s.quit) return;
+  sync_all();
   if (warp >= NW) { prefetch_warp(P, s, sink, 0, 0); return; }
   for (int i = t; i < INTER; i += NC) s.u.vec[i] = 1.0f + i;
   csync();
@@ -816,9 +817,13 @@ extern "C" int mega_sizeof_params() { return (int)sizeof(Params); }
 // sync < 0: the step; otherwise the streaming test. coop: cooperative launch, where the driver itself refuses a grid that
 // cannot be resident as a whole. Returns a cudaError_t, or -1 if the grid would not fit.
 extern "C" int mega_launch(const Params* P, int grid, int coop, int sync, void* stream) {
-  int fit = 0, sms = 0, l2 = 0;
-  const int e = mega_info(&fit, &sms, &l2);
+  static int fits[64] = {};                                                // per device, asked once
+  int dev = 0, sms = 0, l2 = 0;
+  int e = (int)cudaGetDevice(&dev);
+  if (e || dev >= 64) return e ? e : -1;
+  if (!fits[dev]) e = mega_info(&fits[dev], &sms, &l2);
   if (e) return e;
+  const int fit = fits[dev];
   if (grid < 1 || grid > fit || grid > HID / 2) return -1;
   cudaLaunchAttribute at[1];
   at[0].id = cudaLaunchAttributeCooperative;
