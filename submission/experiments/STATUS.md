@@ -30,7 +30,7 @@ The reference (SamuelReeder/megakernels, MIT) was reachable; what was adapted, a
 - **One layer of each kind, emulated, against the plain stages:** GDN and attention agree in every bf16 value. The flush step differs in a few last bits, which then spread.
 - **18 steps, 3 layers, against `kit/gdnbench/model.py`:** logits within 0.8%, top-1 equal in 17 of 18; the plain stages also get 17.
 - **24 layers, full vocabulary, one normal and one flush step:** within 1.1% of the plain stages, same top-1.
-- **1 to 40 blocks, random schedules:** bitwise equal logits and states. Ten bugs planted on purpose were all caught, after two rounds of tightening the checks.
+- **1 to 40 blocks, random schedules:** bitwise equal logits and states. Eleven bugs planted on purpose were all caught, after two rounds of tightening the checks.
 - **Failure path, emulated:** a missing word, a block that is not resident and a bad position all end with an error flag and NaN logits, without a hang.
 - **T4 scan, emulated:** within 6e-5 (o) and 2e-6 (S) of the reference, up to 700 tokens. Its first stage was a PyTorch copy.
 
