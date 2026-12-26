@@ -2,8 +2,8 @@
 
 ## State
 - **`submit-v2` (tag) is the version to submit.** 5.08x end-to-end on an RTX 4060 Ti, 4.82x on a T4, all checks pass. Do not change it.
-- No submission link, exact deadline, scoring GPU or scoring formula had been published by 26 December. The invitation says the
-  hackathon ends on 30 December. Rules: individual entry, private repo until the deadline, README, credits, own work.
+- **Deadline: 29 December 2026, 11:59 pm IST** (public rules page). No submission link, scoring GPU or scoring formula was public on 26 December.
+  Rules: individual entry, private repo until the deadline, README, credits, own work.
 - Best credible public results of other teams: 5.47x (RTX 4050) and 5.29x (T4, quick run, gdn_prefill 3.8x). Their code is
   off limits (sharing solutions is forbidden); only their published numbers were compared.
 
