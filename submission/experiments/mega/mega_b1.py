@@ -11,6 +11,8 @@ sys.path.insert(0, SUB)
 from gdnk_mega import *  # noqa: E402,F401,F403
 from gdnk_mega import MegaB1, words  # noqa: E402,F401
 
+HERE = os.path.dirname(os.path.abspath(__file__))        # again: the star import above brings gdnk_mega's own HERE
+
 
 def load_emulator():
     """The kernel source compiled for the CPU with g++."""
