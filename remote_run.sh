@@ -10,8 +10,8 @@ tar -xzf - -C "$W/sub"
 
 export TRITON_CACHE_DIR="$W/c/triton" TORCHINDUCTOR_CACHE_DIR="$W/c/inductor" CUDA_CACHE_PATH="$W/c/nv" \
        XDG_CACHE_HOME="$W/c" PYTHONPYCACHEPREFIX="$W/c/py" PYTHONDONTWRITEBYTECODE=1 \
-       GDN_MODEL_PATH="$HOME/kalpit/models/Qwen3.5-0.8B" GDN_NVCC=/usr/local/cuda-13.0/bin/nvcc \
-       PATH="/usr/local/cuda-13.0/bin:$PATH"
+       GDN_MODEL_PATH="$HOME/kalpit/models/Qwen3.5-0.8B" GDN_NVCC="${GDNK_NVCC:-$HOME/kalpit/nvcc13/nvidia/cu13/bin/nvcc}" \
+       TMPDIR="$W/c"   # nvcc writes temporary files: keep them in RAM too
 
 MIN_FREE_MIB=${MIN_FREE_MIB:-3500}
 FREE=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1)

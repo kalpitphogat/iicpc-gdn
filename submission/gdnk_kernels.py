@@ -53,7 +53,7 @@ def _conv_prefill_kernel(x_ptr, w_ptr, y_ptr, st_ptr, T, XS, CC: tl.constexpr, K
     b = tl.program_id(2)
     t = pid_t * BT + tl.arange(0, BT)
     c = pid_c * BC + tl.arange(0, BC)
-    xb = x_ptr + b * T * XS
+    xb = x_ptr + b.to(tl.int64) * T * XS                                # 64-bit: B * T * XS can pass 2^31
     acc = tl.zeros((BT, BC), dtype=tl.float32)
     for j in tl.static_range(KK):
         tt = t - (KK - 1) + j
@@ -62,7 +62,7 @@ def _conv_prefill_kernel(x_ptr, w_ptr, y_ptr, st_ptr, T, XS, CC: tl.constexpr, K
         wv = tl.load(w_ptr + c * KK + j).to(tl.float32)
         acc += xv * wv[None, :]
     y = acc * tl.sigmoid(acc)
-    tl.store(y_ptr + b * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)
+    tl.store(y_ptr + b.to(tl.int64) * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)
     if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy
         jj = tl.arange(0, KK)
         ts = T - KK + jj

@@ -1,0 +1,87 @@
+### b1_gdn (exit 0, 16 s, idle-GPU) 12-26 13:17
+B1 gdn logits: max |diff| 0.219, same top-1 40/40
+B1 gdn time: current 3.806 ms, merged 4.004 ms -> 0.951x
+B1 gdn RESULT current 3.806 ms, merged 4.001 ms -> 0.951x, settings {"proj": [32, 8, 2], "gu": [16, 4, 2], "head": [8, 4, 1], "gdn_warps": 8}
+### b1_norm (exit 0, 85 s, idle-GPU) 12-26 13:20
+B1 norm logits: max |diff| 0.125, same top-1 40/40
+B1 norm time: current 3.809 ms, merged 3.779 ms -> 1.008x
+B1 norm proj (32, 8, 2) -> (8, 2, 1): 3.745 ms (1.010x)
+B1 norm proj (8, 2, 1) -> (8, 4, 1): 3.703 ms (1.011x)
+B1 norm RESULT current 3.810 ms, merged 3.704 ms -> 1.029x, settings {"proj": [8, 4, 1], "gu": [16, 4, 2], "head": [8, 4, 1], "gdn_warps": 8}
+### b1_all (exit 0, 93 s, idle-GPU) 12-26 13:24
+B1 all logits: max |diff| 0.219, same top-1 40/40
+B1 all time: current 3.807 ms, merged 3.966 ms -> 0.960x
+B1 all proj (32, 8, 2) -> (8, 4, 1): 3.896 ms (1.018x)
+B1 all RESULT current 3.810 ms, merged 3.895 ms -> 0.978x, settings {"proj": [8, 4, 1], "gu": [16, 4, 2], "head": [8, 4, 1], "gdn_warps": 8}
+### fuzz (busy, 339 s, shared-GPU) 12-26 13:31
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 62.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.07 GiB is free. Incl
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.09 GiB is free. Inc
+FUZZ so far: 241 batches, 114173 positions, top1 0.9845
+### tune_decode1 (exit 0, 335 s, idle-GPU) 12-26 13:54
+TUNE decode1 RESULT {"start": {"gemv": [32, 8, 2], "gemv_head": [8, 4, 1], "PERIOD": 8, "ATTN_CH": 64}, "best": {"gemv": [32, 8, 2], "gemv_head": [8, 4, 1], "PERIOD": 8, "ATTN_CH": 64}, "start_ms": 3.808, "best_ms": 3.808, "complete": true}
+### tune_decode32 (exit 0, 423 s, idle-GPU) 12-26 14:03
+TUNE decode32 RESULT {"start": {"few": [16, 2, 4], "few_head": [16, 2, 3], "PERIOD": 8, "ATTN_CH": 64}, "best": {"few": [16, 2, 4], "few_head": [16, 2, 3], "PERIOD": 8, "ATTN_CH": 64}, "start_ms": 7.07, "best_ms": 7.074, "complete": true}
+### tune_prefill (exit 0, 456 s, idle-GPU) 12-26 14:13
+TUNE prefill RESULT {"start": {"gemm": [128, 128, 4, 3], "WY": [32, 32, 2, 4, 3]}, "best": {"gemm": [128, 128, 4, 3], "WY": [32, 32, 2, 4, 3]}, "start_ms": 91.77, "best_ms": 91.751, "complete": true}
+### eval_1 (exit 0, 85 s, idle-GPU) 12-26 14:16
+[e2e] correctness: top-1 agreement (tie-aware) 0.9825 over 1712 positions (30 mismatches; strict 0.9702), KL mean 1.65e-03 -> PASS (limits: top-1 >= 0.98, KL <= 1e-02)
+[e2e] prefill_b1_t4096   baseline    606.19 ms   submission     90.95 ms     6.67x
+[e2e] prefill_b8_t512    baseline    589.53 ms   submission     82.72 ms     7.13x
+[e2e] decode_b1_ctx512   baseline     11.67 ms   submission      3.83 ms     3.04x
+[e2e] decode_b32_ctx256  baseline     31.74 ms   submission      6.91 ms     4.59x
+[conv1d_prefill] correctness: 10/10 cases passed
+[conv1d_prefill]    1x4096: baseline   11.1428 ms   submission    0.4280 ms     26.03x
+[conv1d_prefill]    4x2048: baseline   22.3005 ms   submission    0.8412 ms     26.51x
+[conv1d_prefill]   1x16384: baseline   44.5760 ms   submission    1.6652 ms     26.77x
+[conv1d_decode] correctness: 11/11 cases passed
+[conv1d_decode]         1: baseline    0.0174 ms   submission    0.0041 ms      4.25x
+[conv1d_decode]        32: baseline    0.0737 ms   submission    0.0184 ms      4.00x
+[conv1d_decode]       256: baseline    0.6380 ms   submission    0.1300 ms      4.91x
+[gdn_prefill] correctness: 10/10 cases passed
+[gdn_prefill]    1x4096: baseline   12.3986 ms   submission    0.6187 ms     20.04x
+[gdn_prefill]    4x2048: baseline   22.2188 ms   submission    1.2186 ms     18.23x
+[gdn_prefill]   1x16384: baseline   51.2666 ms   submission    2.3444 ms     21.87x
+[gdn_decode] correctness: 11/11 cases passed
+[gdn_decode]         1: baseline    0.0625 ms   submission    0.0103 ms      6.08x
+[gdn_decode]        32: baseline    1.2134 ms   submission    0.2714 ms      4.47x
+[gdn_decode]       256: baseline   10.5503 ms   submission    2.1033 ms      5.02x
+[gated_rmsnorm] correctness: 16/16 cases passed
+[gated_rmsnorm]        16: baseline    0.0205 ms   submission    0.0035 ms      5.93x
+[gated_rmsnorm]      4096: baseline    0.0707 ms   submission    0.0154 ms      4.60x
+[gated_rmsnorm]     65536: baseline    2.1197 ms   submission    0.2108 ms     10.06x
+[gated_rmsnorm]    262144: baseline    8.7546 ms   submission    0.8100 ms     10.81x
+conv1d_prefill  correct          26.44x
+conv1d_decode   correct           4.37x
+gdn_prefill     correct          19.99x
+gdn_decode      correct           5.15x
+gated_rmsnorm   correct           7.38x
+end-to-end      correct           5.08x   (geometric mean of 4 scenarios)
+### fuzz (exit 0, 1954 s, shared-GPU) 12-26 14:50
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 62.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.07 GiB is free. Incl
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.09 GiB is free. Inc
+FUZZ so far: 241 batches, 114173 positions, top1 0.9845
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.04 GiB is free. Incl
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.16 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.08 GiB is free. Incl
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.07 GiB is free. Incl
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.14 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.04 GiB is free. Inc
+FUZZ so far: 504 batches, 235482 positions, top1 0.9842
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.11 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.06 GiB is free. Incl
+FUZZ so far: 749 batches, 357247 positions, top1 0.9840
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.08 GiB is free. Incl
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 64.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.08 GiB is free. Incl
+FUZZ so far: 990 batches, 484356 positions, top1 0.9842
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.14 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.13 GiB is free. Inc
+FUZZ so far: 1264 batches, 591681 positions, top1 0.9843
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.10 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.09 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.09 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 140.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.12 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.11 GiB is free. Inc
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.03 GiB is free. Inc
+FUZZ so far: 1512 batches, 704008 positions, top1 0.9843
+FUZZ EXCEPTION OutOfMemoryError CUDA out of memory. Tried to allocate 142.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 9.15 GiB is free. Inc
+FUZZ RESULT batches 1650, positions 760035, top1 0.9844, KL 1.65e-03, failures 21; kernel rounds 3300, kernel failures 0, worst rel L2 {"conv1d_prefill[0]": 7.9e-05, "conv1d_prefill[1]": 0, "conv1d_decode[0]": 0.00012, "conv1d_decode[1]": 0, "gdn_prefill[0]": 0.003844, "gdn_prefill[1]": 0.002728, "gdn_decode[0]": 0.000355, "gdn_decode[1]": 0, "gated_rmsnorm[0]": 0.000149}

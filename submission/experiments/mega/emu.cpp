@@ -1,6 +1,6 @@
 // The kernel source on the CPU emulator (see host_emu.h). Built by mega_b1.py: load_emulator().
 #define MEGA_HOST
-#include "mega_b1.cu"
+#include "../../gdnk_mega.cu"
 extern "C" int mega_sizeof_params() { return (int)sizeof(Params); }
 extern "C" int emu_launch(const Params* P, int grid, int seed, int sync) {
   return emu::run(grid, (u64)seed + 1, [=]() {

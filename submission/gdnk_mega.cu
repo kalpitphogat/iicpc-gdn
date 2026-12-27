@@ -1,12 +1,10 @@
 // One batch-1 decode step of Qwen3.5-0.8B (24 layers + LM head) in a single persistent kernel, compute capability >= 8.0.
 //
-// STATUS: UNTESTED ON GPU. Compiled for sm_80 / sm_89 and run through the CPU emulator (host_emu.h) only; see STATUS.md.
-//
 // One block per SM: 8 compute warps and 1 prefetch warp. The prefetch warp walks this block's share of every weight matrix
 // in execution order and pulls it into L2 a fixed distance ahead of the compute warps, so DRAM keeps streaming while they
 // wait for activations. Activations cross blocks as 32-bit words (epoch << 16 | bf16 bits): a reader spins until the word
 // carries the epoch it expects, so there is no grid barrier in the step. Every wait has a timeout (see Wait).
-// The arithmetic and the bf16 roundings are those of the batch-1 path of gdnk_backbone.py. Design notes: DESIGN.md.
+// The arithmetic and the bf16 roundings are those of the batch-1 path of gdnk_backbone.py. Launched by gdnk_mega.py.
 //
 // Adapted from github.com/SamuelReeder/megakernels (qwen3.5-0.8b/csrc/megakernel.cu, MIT licence below):
 //   - the overall scheme: one block per SM, a warp that only streams weights, no grid barriers;
@@ -15,7 +13,7 @@
 //   - block_slice() and keeping the residual rows a block owns in shared memory.
 // Written for this project: the prefetch warp without TMA (cp.async / prefetch.L2 instead of a shared-memory ring), the GEMV
 // loop, the convolution inside the projection, the recurrence with deferred state writes, attention with its two-level
-// merge, the timeout and error path, and the emulator.
+// merge, and the timeout and error path.
 //
 // MIT License. Copyright (c) 2026 Samuel Reeder
 // Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation
@@ -47,7 +45,7 @@ constexpr int OPS = 5, EPOCHS = 128;                                       // op
 constexpr float EPS = 1e-6f, SM_INV = 1.0f / 4096.0f;
 static_assert(NHIST < NW, "one warp per history row");
 
-// ------------------------------------------------------------------ parameters (mirrored in mega_b1.py)
+// ------------------------------------------------------------------ parameters (mirrored in gdnk_mega.py)
 struct Layer {
   const unsigned char *pw, *ow, *gw, *dw;                                  // int8 weights: in-projection, out, gate|up, down
   const u16 *ps, *os, *gs, *ds;                                            // fp16 scales x 4096, one per 64 columns

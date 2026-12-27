@@ -67,6 +67,7 @@ def load():
     import gdnk_backbone as G
     torch.cuda.set_per_process_memory_fraction(0.6)
     bb = G.Backbone(load_weights(model_path(), "cuda", torch.bfloat16), load_dims())
+    bb.mega = None                                                         # "current" means the Triton decode
     toks = json.load(open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "tools", "wiki_tokens.json")))
     return bb, torch.tensor([toks[:T + 60]], device="cuda")
 

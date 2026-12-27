@@ -1,0 +1,11 @@
+12-26 13:17:06 start ['b1_gdn', 'b1_norm', 'b1_all', 'tune_decode1', 'tune_decode32', 'tune_prefill', 'eval_1', 'fuzz'] until 12-26 22:17
+12-26 13:17:42 b1_gdn exit 0, 16 s, idle-GPU
+12-26 13:20:57 b1_norm exit 0, 85 s, idle-GPU
+12-26 13:24:20 b1_all exit 0, 93 s, idle-GPU
+12-26 13:31:29 fuzz busy, 339 s, shared-GPU
+12-26 13:54:54 tune_decode1 exit 0, 335 s, idle-GPU
+12-26 14:03:48 tune_decode32 exit 0, 423 s, idle-GPU
+12-26 14:13:14 tune_prefill exit 0, 456 s, idle-GPU
+12-26 14:16:28 eval_1 exit 0, 85 s, idle-GPU
+12-26 14:50:32 fuzz exit 0, 1954 s, shared-GPU
+12-26 14:52:02 finished; not run: []
