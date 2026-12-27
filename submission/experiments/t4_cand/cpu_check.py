@@ -201,12 +201,9 @@ def part_triton():
 MODEL = {"model1": (1, 33, 8), "model2": (2, 17, 1), "model3": (1, 3, 1)}
 
 
-def part_model(case, which):
-    sys.path.insert(0, os.path.join(HERE, "..", "mega"))
+def small_model():
+    """Random weights: one layer of each kind, 512 tokens."""
     from gdnbench.config import Dims
-    from gdnbench.model import Qwen35
-    from gdnbench.slots import baseline_slots
-    import gc, weakref
     types = ("linear_attention", "full_attention")
     d = Dims(hidden=1024, n_layers=2, layer_types=types, vocab=512, intermediate=3584, eps=1e-6, n_heads=8, n_kv_heads=2, head_dim=256,
              rotary_dim=64, rope_theta=1e7, lin_heads=16, lin_dk=128, lin_dv=128, conv_k=4)
@@ -225,6 +222,14 @@ def part_model(case, which):
             q = p + "self_attn."
             W |= {q + "q_proj.weight": r(4096, 1024), q + "k_proj.weight": r(512, 1024), q + "v_proj.weight": r(512, 1024), q + "o_proj.weight": r(1024, 2048),
                   q + "q_norm.weight": r(256), q + "k_norm.weight": r(256)}
+    return W, d, g
+
+
+def part_model(case, which):
+    from gdnbench.model import Qwen35
+    from gdnbench.slots import baseline_slots
+    import gc, weakref
+    W, d, g = small_model()
     base = Qwen35({k: v.float() for k, v in W.items()}, d)            # fp32, so that only the errors of the fp16 path are left
     mine = {k: v.clone() for k, v in W.items()}
     refs = {k: weakref.ref(v) for k, v in mine.items()}
