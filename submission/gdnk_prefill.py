@@ -133,8 +133,8 @@ def gdn_prefill_wy(qkv, a, b, ab_stride, A_log, dt_bias, S, mat=None, dt=None, c
     mat: storage type of T and attn; dt: operand type of the products with the state. Both are bf16, or fp16 on GPUs without bf16 tensor cores."""
     new = torch.cuda.get_device_capability(qkv.device) >= (8, 0)
     c = {**CFG[new], **(cfg or {})}
-    norm_k = not new                                                    # fp16 operands (see _wy_scan)
     mat, dt = mat or (torch.bfloat16 if new else torch.float16), dt or (tl.bfloat16 if new else tl.float16)
+    norm_k = dt == tl.float16                                           # see _wy_scan
     B, T, _ = qkv.shape
     BT, dev = c["BT"], qkv.device
     NC = triton.cdiv(T, BT)

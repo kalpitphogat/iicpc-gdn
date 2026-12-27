@@ -1,7 +1,7 @@
 """Dev tool for a Tesla T4: checks every candidate of gdnk_t4.py against the current version, then times them against each other (interleaved, cold L2).
 Prints one short line per comparison, prefix R2; about 10 minutes. A candidate that does not compile, load or pass its check is skipped.
 
-    python tools/t4_round2.py [--apply]      from submission/, with gdnbench importable and GDN_MODEL_PATH set (without a model: kernels only)
+    python tools/t4_round2.py [--apply] [scan gemv gate backbone]      from submission/, with gdnbench importable and GDN_MODEL_PATH set (without a model: kernels only)
 --apply  writes the winning switches into THIS copy of gdnk_t4.py (a candidate must be correct and at least 2% faster), so that evaluate.py then
          measures the result. The switches come from the timings; nothing is chosen while the submission runs.
 --dry    no GPU: the same code on tiny shapes with the CPU emulator and made-up times, to test this script only."""
@@ -289,7 +289,7 @@ def stage_backbone():
     for n, o in c.items():
         b = copy.copy(bb)
         def start(b=b):
-            b.prefill(x, T + steps + warm + 1)
+            b.prefill(x, T + steps + warm + 1 + 2 * DRY)                  # dry: the two "recorded" steps really run
             y = b.decode(nxt[:, 0])
             return b, y
         r = attempt(f"decode {n}", switch(start, **o))
@@ -353,7 +353,10 @@ def main():
         if torch.cuda.get_device_capability() >= (8, 0):
             return say("this GPU has bf16 tensor cores and does not use this path; nothing to do")
     say("kernels of gdnk_t4.ptx " + ("loaded" if X._kernels() else f"NOT available: {X.error}"))
+    only = [a for a in sys.argv[1:] if not a.startswith("--")]
     for f in (stage_scan, stage_gemv, stage_gate, stage_backbone):
+        if only and f.__name__[6:] not in only:
+            continue
         t = time.time()
         with torch.no_grad():
             attempt(f.__name__, f)
