@@ -231,12 +231,12 @@ class DualWeight:
         self.h, self.q, self.shape = w.half(), QWeight(w), w.shape
 
 
-def mm(x, W, small=False):
+def mm(x, W, small=False, nx=None):
     """x W^T, result in x's dtype. W: int8 QWeight, or a bf16 / fp16 tensor (cuBLAS). small: decode-size products."""
     if isinstance(W, DualWeight):
         W = W.q if small and x.shape[0] == 1 else W.h
     if isinstance(W, QWeight):
-        return matmul(x, W, small)
+        return matmul(x, W, small, nx)
     if W.dtype == x.dtype:
         return F.linear(x, W)
     return F.linear(x.to(W.dtype), W).to(x.dtype)
@@ -279,6 +279,7 @@ class _StateView:
 
 
 PREFILL_TOKENS = 16384
+SMALL_ROWS = 32           # prefills of at most this many tokens use the decode products (bf16 activations, W streamed once)
 STATE_DT = torch.float16   # recurrent states for batches above 1; all arithmetic on them is fp32
 
 
@@ -327,6 +328,9 @@ class Backbone:
                     if k in L:
                         L[k] = QWeight(L[k])
             self.head = QWeight(self.embed)
+            order = [L[k] for L in self.layers for k in ("proj", "out" if L["gdn"] else "o", "gu", "down")] + [self.head]
+            for W0, W1 in zip(order, order[1:] + order[:1]):
+                W0.next = W1.w
         self.st = None
         self.mega, self.mega_used = None, False
         if not self.fp16:
@@ -338,7 +342,7 @@ class Backbone:
     # ------------------------------------------------------------------ mixers
     def _gdn(self, i, L, x, st, B, T):
         PS = L["proj"].shape[0]
-        proj = mm(x, L["proj"], T == 0)  # [B*T, C + 2048 + 16 + 16]
+        proj = mm(x, L["proj"], st.small, st.ssm[i] if T == 0 else None)  # [B*T, C + 2048 + 16 + 16]
         a, b = proj[:, self.a_off:], proj[:, self.b_off:]
         if T == 0:                                                      # decode
             y = conv1d_decode_strided(proj, PS, B, st.conv[i], L["conv_w"])
@@ -348,16 +352,16 @@ class Backbone:
             y = conv1d_prefill_into(proj, PS, B, T, L["conv_w"], st.conv[i])
             o = gdn_prefill_wy(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i])
             M = B * T
-        if T > 0 and not self.fp16:
+        if not st.small and not self.fp16:
             return mm(gated_rmsnorm_q8(o, proj[:, self.z_off:], PS, L["norm_w"], self.d.eps, M), L["out"])
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
-        return mm(yn.view(M, H * D), L["out"], T == 0)
+        return mm(yn.view(M, H * D), L["out"], st.small)
 
     def _attn(self, i, L, x, st, B, T):
         d = self.d
         NH, NKV, HD = d.n_heads, d.n_kv_heads, d.head_dim
         PS = L["proj"].shape[0]
-        proj = mm(x, L["proj"], T == 0)  # [M, NH*2*HD + 2*NKV*HD]
+        proj = mm(x, L["proj"], st.small)  # [M, NH*2*HD + 2*NKV*HD]
         M = proj.shape[0]
         q = torch.empty(M, NH, HD, device=proj.device, dtype=proj.dtype)
         _attn_prep_kernel[(M, NH + NKV)](proj, PS, L["qn"], L["kn"], self.inv_freq, st.pos, q, st.kc[i], st.vc[i],
@@ -376,18 +380,19 @@ class Backbone:
             out = out.to(proj.dtype)
             gate = proj[:, :NH * 2 * HD].unflatten(1, (NH, 2 * HD))[:, :, HD:]
             o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).reshape(M, NH * HD)
-        return mm(o, L["o"], T == 0)
+        return mm(o, L["o"], st.small)
 
     def _layers(self, h, st, B, T):
         eps = self.d.eps
         n = len(self.layers)
-        q8 = T > 0 and not self.fp16                                    # prefill activations as int8
+        st.small = T == 0 or B * T <= SMALL_ROWS
+        q8 = not st.small and not self.fp16                             # prefill activations as int8
         x = add_rmsnorm(h, None, self.layers[0]["in_w"], eps, q8)
         for i, L in enumerate(self.layers):
             y = self._gdn(i, L, x, st, B, T) if L["gdn"] else self._attn(i, L, x, st, B, T)
             x = add_rmsnorm(h, y, L["post_w"], eps, q8)
-            y = glu(x, L["gu"]) if q8 else silu_mul(mm(x, L["gu"], T == 0))
-            y = mm(y, L["down"], T == 0)
+            y = glu(x, L["gu"]) if q8 else silu_mul(mm(x, L["gu"], st.small))
+            y = mm(y, L["down"], st.small)
             last = i + 1 == n
             x = add_rmsnorm(h, y, self.final_w if last else self.layers[i + 1]["in_w"], eps, q8 and not last)
         return x

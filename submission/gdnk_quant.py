@@ -11,7 +11,7 @@ import triton.language as tl
 GROUP = 64
 # Launch settings, swept on an RTX 4060 Ti. gemm: (BM, BN, warps, stages); gemv / few-row gemm: (BN, warps, stages),
 # with separate ones for the LM head (many more rows than the layer weights).
-CFG = dict(gemm=(128, 128, 4, 3), glu=(64, 4, 3), gemv=(32, 8, 2), gemv_head=(8, 4, 1), few=(16, 2, 4), few_head=(16, 2, 3))
+CFG = dict(gemm=(128, 128, 4, 3), glu=(64, 4, 3), gemv=(32, 8, 2), gemv_head=(8, 4, 1), few=(16, 2, 4), few_head=(16, 2, 3), prefetch=((64, 16), (32, 4)))
 SCALE_DT = torch.float16         # storage of the weight scales (as 4096 x scale, which keeps them in fp16's normal range)
 
 
@@ -34,6 +34,7 @@ class QWeight:
 
     def __init__(self, w):
         self.N, self.K = self.shape = tuple(w.shape)
+        self.next = None                                                # int8 data of the matrix a decode step uses next
         self.w = torch.empty(self.N, self.K, device=w.device, dtype=torch.int8)
         self.mul = 4096.0 if SCALE_DT == torch.float16 else 1.0
         self.s = torch.empty(self.N, self.K // GROUP, device=w.device, dtype=SCALE_DT)
@@ -131,8 +132,11 @@ def glu(x, W):
 
 
 @triton.jit
-def _gemm_w8(x_ptr, w_ptr, sw_ptr, y_ptr, M, N, SM, K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr):
-    """Few rows, bf16 activations: each program streams BN rows of W once and multiplies them with all rows of x."""
+def _gemm_w8(x_ptr, w_ptr, sw_ptr, y_ptr, M, N, SM, nx_ptr, K: tl.constexpr, G: tl.constexpr, BM: tl.constexpr, BN: tl.constexpr,
+             PF: tl.constexpr, PL: tl.constexpr):
+    """Few rows, bf16 activations: each program streams BN rows of W once and multiplies them with all rows of x.
+    The last PF programs also ask for the first PF * PL * 4 KB of the next weight matrix (nx_ptr), so that DRAM keeps
+    working while the small kernels in between run. It is only a hint (prefetch into L2): it cannot change a result."""
     n = tl.program_id(0) * BN + tl.arange(0, BN)
     m = tl.program_id(1) * BM + tl.arange(0, BM)
     k = tl.arange(0, G)
@@ -142,6 +146,12 @@ def _gemm_w8(x_ptr, w_ptr, sw_ptr, y_ptr, M, N, SM, K: tl.constexpr, G: tl.const
         a = tl.load(x_ptr + m[:, None] * K + g * G + k[None, :], mask=mm[:, None], other=0.0)
         b = tl.load(w_ptr + n[None, :].to(tl.int64) * K + g * G + k[:, None], mask=mn[None, :], other=0).to(tl.bfloat16)
         acc += tl.dot(a, b) * tl.load(sw_ptr + n.to(tl.int64) * (K // G) + g, mask=mn, other=0.0).to(tl.float32)[None, :]
+    if PF > 0:
+        i = tl.program_id(0) - (tl.num_programs(0) - PF)
+        if (i >= 0) & (tl.program_id(1) == 0):
+            for j in tl.static_range(PL):
+                at = nx_ptr.to(tl.int64) + (i * PL + j).to(tl.int64) * 4096 + tl.arange(0, 128) * 32
+                tl.inline_asm_elementwise("prefetch.global.L2 [$1]; mov.b32 $0, 0;", "=r,l", [at], dtype=tl.int32, is_pure=False, pack=1)
     tl.store(y_ptr + m[:, None] * N + n[None, :], (acc * SM).to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
 
 
@@ -165,7 +175,7 @@ def quantize(x):
     return y
 
 
-def matmul(x, W, small):
+def matmul(x, W, small, nx=None):
     """x [M, K] (bf16, or Q8 when not small) times a QWeight -> [M, N] bf16. small: decode or last-token products."""
     M, N, K = x.shape[0], W.N, W.K
     y = torch.empty(M, N, device=x.device, dtype=torch.bfloat16)
@@ -183,6 +193,10 @@ def matmul(x, W, small):
     else:
         BM = 16 if M <= 16 else 32
         BN, nw, ns = CFG["few_head" if head else "few"]
-        _gemm_w8[(triton.cdiv(N, BN), triton.cdiv(M, BM))](x, W.w, W.s, y, M, N, 1.0 / W.mul, K=K, G=GROUP, BM=BM,
-                                                           BN=BN, num_warps=nw, num_stages=ns)
+        nx = W.next if nx is None else nx                               # what the step reads next: weights, or a state
+        PF, PL = CFG["prefetch"][M > 16]                                # PF programs x PL x 4 KB
+        if nx is None or triton.cdiv(N, BN) < PF or nx.numel() * nx.element_size() < PF * PL * 4096:
+            nx, PF, PL = W.w, 0, 0
+        _gemm_w8[(triton.cdiv(N, BN), triton.cdiv(M, BM))](x, W.w, W.s, y, M, N, 1.0 / W.mul, nx, K=K, G=GROUP, BM=BM,
+                                                           BN=BN, PF=PF, PL=PL, num_warps=nw, num_stages=ns)
     return y

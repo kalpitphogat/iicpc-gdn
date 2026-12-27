@@ -76,7 +76,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <li><b>Fused kernels:</b> the MLP's gate and up products, silu and int8 output are one kernel in prefill (1.37&times; faster than separate ones). Also add + norm and attention prep.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Decode</b></p>
 <ul><li><b>Batch 1: one persistent CUDA kernel</b> for all 24 layers and the LM head, one block per SM. Blocks wait for each other's data instead of ending, while a prefetch warp keeps memory busy.</li>
-<li><b>Larger batches:</b> 245 Triton kernels, replayed as a CUDA graph. The baseline launches 1,861.</li>
+<li><b>Larger batches:</b> 245 Triton kernels, replayed as a CUDA graph. The baseline launches 1,861. Each product prefetches what the step reads next.</li>
 <li><b>Deferred state writes:</b> the large recurrent state is read every step but written back only every 8th, and stored in fp16 for batches. That is about a quarter of the traffic.</li></ul></div></div>
 <div class="foot"><span>Prefill runs in groups of at most 16k tokens, so memory stays bounded up to 64 &times; 4096</span><span>6</span></div></div>
 
