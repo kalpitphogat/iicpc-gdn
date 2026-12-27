@@ -7,7 +7,7 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li>Each program owns 1024 channels of one sequence (512 for B &ge; 128). The four bf16 state values of a channel are contiguous, so they are loaded as <b>one 64-bit word</b>, and so are its four weights: one load per channel instead of four.</li>
+<li>Each program owns 1024 channels of one sequence (512 for B &ge; 128; on the T4 256 for B &lt; 8, else 512). The four bf16 state values of a channel are contiguous, so they are loaded as <b>one 64-bit word</b>, and so are its four weights: one load per channel instead of four.</li>
 <li><b>Shift without a copy:</b> moving the state left by one position is a 16-bit right shift of the word, with x placed in the top 16 bits. The word is then stored back in place. Each (b, c) belongs to exactly one thread, which loads the word before it stores it, so the in-place update is safe.</li>
 <li>The new state, the 4-tap dot product and SiLU are fused into a single launch. The baseline uses <code>torch.cat</code>, <code>copy_</code>, a multiply, a sum and SiLU: 7 kernels and an extra state round trip.</li>
 </ul>

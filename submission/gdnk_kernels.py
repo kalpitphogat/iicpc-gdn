@@ -34,7 +34,8 @@ def gated_rmsnorm_strided(x, z, zs, weight, eps):
     """x [N,D] contiguous; z addressed by token stride zs (see the kernel)."""
     N, DD = x.shape
     y = torch.empty_like(x)
-    BN, nw = SLOT_CFG["norm"] or ((1, 1) if N <= 64 else (8, 1) if N <= 4096 else (16, 2))
+    large = (16, 2) if torch.cuda.get_device_capability(x.device) >= (8, 0) else (4, 4)
+    BN, nw = SLOT_CFG["norm"] or ((1, 1) if N <= 64 else (8, 1) if N <= 4096 else large)
     _rmsnorm_kernel[(triton.cdiv(N, BN),)](x, z, weight, y, N, eps, zs, HH=H, BN=BN, DD=DD, num_warps=nw)
     return y
 
@@ -110,7 +111,8 @@ def conv1d_decode_strided(x, xs, B, conv_state, weight):
     CC, KK = weight.shape
     assert KK == K and CC % 1024 == 0
     y = torch.empty(B, CC, device=x.device, dtype=x.dtype)
-    BC, nw = SLOT_CFG["conv_decode"] or ((1024, 4) if B < 128 else (512, 2))
+    small = (1024, 4) if torch.cuda.get_device_capability(x.device) >= (8, 0) else (256, 4) if B < 8 else (512, 4)
+    BC, nw = SLOT_CFG["conv_decode"] or (small if B < 128 else (512, 2))
     _conv_decode_kernel[(CC // BC, B)](x.view(torch.int16), conv_state.view(torch.int64), weight.view(torch.int64), y, xs,
                                        CC=CC, BC=BC, num_warps=nw)
     return y
