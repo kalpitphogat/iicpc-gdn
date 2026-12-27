@@ -41,9 +41,10 @@ def mm(x, w, *small):
         return F.linear(xx.half(), w.w).to(x.dtype)
     return orig(x, w, *small)
 G.mm = mm
-_ar, _sm = G.add_rmsnorm, G.silu_mul
+_ar, _gl, _rq, _rn = G.add_rmsnorm, G.glu, G.gated_rmsnorm_q8, G.gated_rmsnorm_strided
 G.add_rmsnorm = lambda h, d, w, eps, q8=False: _ar(h, d, w, eps, q8 and isinstance(CUR[0].layers[0]["gu"], G.QWeight))
-G.silu_mul = lambda gu, q8=False: _sm(gu, q8 and isinstance(CUR[0].layers[0]["gu"], G.QWeight))
+G.glu = lambda x, w: _gl(x, w) if isinstance(w, G.QWeight) else G.silu_mul(G.mm(x, w))
+G.gated_rmsnorm_q8 = lambda x, z, zs, w, eps, M: _rq(x, z, zs, w, eps, M) if isinstance(CUR[0].layers[0]["gu"], G.QWeight) else _rn(x.view(-1, 128), z, zs, w, eps).view(M, -1)
 def colscore(ws):                                                               # typical relative size of each input column
     return sum(((w.float() / w.float().pow(2).mean(1, keepdim=True).sqrt().clamp_min(1e-9)) ** 2).mean(0) for w in ws)
 PR = colscore([W[k] for k in W if k.endswith(("in_proj_qkv.weight", "in_proj_z.weight", "gate_proj.weight", "up_proj.weight", "q_proj.weight", "k_proj.weight", "v_proj.weight"))] + [W["embed_tokens.weight"][::16]]).argsort(descending=True)

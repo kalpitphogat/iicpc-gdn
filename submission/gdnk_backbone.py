@@ -14,7 +14,7 @@ import gdnk_mega
 from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided)
 from gdnk_lazy import PERIOD, History, gdn_decode_lazy
 from gdnk_prefill import gdn_prefill_wy
-from gdnk_quant import GROUP, Q8, QWeight, matmul, store_q8
+from gdnk_quant import GROUP, Q8, QWeight, glu, matmul, store_q8
 
 
 # ============================================================================ fused elementwise kernels
@@ -72,23 +72,35 @@ def _silu_mul_kernel(gu_ptr, y_ptr, I: tl.constexpr, BI: tl.constexpr):
 
 
 @triton.jit
-def _silu_mul_q8(gu_ptr, q_ptr, s_ptr, I: tl.constexpr, G: tl.constexpr, BG: tl.constexpr):
-    row = tl.program_id(0).to(tl.int64)
-    g = tl.program_id(1) * BG + tl.arange(0, BG)
-    k = tl.arange(0, G)
-    p = gu_ptr + row * 2 * I + g[:, None] * G + k[None, :]
-    x = tl.load(p).to(tl.float32)
-    s = (x * tl.sigmoid(x)).to(tl.bfloat16).to(tl.float32)
-    store_q8((s * tl.load(p + I).to(tl.float32)).to(tl.bfloat16).to(tl.float32), q_ptr, s_ptr, I, G, row, g, k)
+def _rmsnorm_q8_kernel(x_ptr, z_ptr, w_ptr, q_ptr, s_ptr, N, eps, ZS, HH: tl.constexpr, BN: tl.constexpr, DD: tl.constexpr,
+                       G: tl.constexpr):
+    """gated_rmsnorm (gdnk_kernels.py) that writes its output as int8 with one scale per G columns."""
+    rows = (tl.program_id(0) * BN + tl.arange(0, BN)).to(tl.int64)
+    cols = tl.arange(0, DD)
+    m = rows[:, None] < N
+    x = tl.load(x_ptr + rows[:, None] * DD + cols[None, :], mask=m, other=0.0).to(tl.float32)
+    z = tl.load(z_ptr + (rows // HH)[:, None] * ZS + (rows % HH)[:, None] * DD + cols[None, :], mask=m, other=0.0).to(tl.float32)
+    r = tl.rsqrt(tl.sum(x * x, axis=1) / DD + eps)
+    y = (x * r[:, None] * tl.load(w_ptr + cols)[None, :] * (z * tl.sigmoid(z))).to(tl.bfloat16).to(tl.float32)
+    y = y.reshape(BN * (DD // G), G)
+    g = tl.program_id(0).to(tl.int64) * BN * (DD // G) + tl.arange(0, BN * (DD // G))
+    mg = g < N * (DD // G)
+    s = tl.maximum(tl.max(tl.abs(y), axis=1), 1e-9) / 127.0
+    y = y / s[:, None]
+    tl.store(q_ptr + g[:, None] * G + tl.arange(0, G)[None, :], tl.where(y >= 0, y + 0.5, y - 0.5).to(tl.int32).to(tl.int8), mask=mg[:, None])
+    tl.store(s_ptr + g, s, mask=mg)
 
 
-def silu_mul(gu, q8=False):
+def gated_rmsnorm_q8(x, z, zs, weight, eps, M):
+    y = Q8(M, H * D, x.device)
+    BN = 8
+    _rmsnorm_q8_kernel[(triton.cdiv(M * H, BN),)](x, z, weight, y.q, y.s, M * H, eps, zs, HH=H, BN=BN, DD=D, G=GROUP, num_warps=2)
+    return y
+
+
+def silu_mul(gu):
     M, I2 = gu.shape
     I = I2 // 2
-    if q8:
-        y = Q8(M, I, gu.device)
-        _silu_mul_q8[(M, I // GROUP // 8)](gu, y.q, y.s, I=I, G=GROUP, BG=8, num_warps=4)
-        return y
     y = torch.empty(M, I, device=gu.device, dtype=gu.dtype)
     BI = 512
     _silu_mul_kernel[(M, I // BI)](gu, y, I=I, BI=BI, num_warps=4)
@@ -336,6 +348,8 @@ class Backbone:
             y = conv1d_prefill_into(proj, PS, B, T, L["conv_w"], st.conv[i])
             o = gdn_prefill_wy(y, a, b, PS, L["A_log"], L["dt_bias"], st.ssm[i])
             M = B * T
+        if T > 0 and not self.fp16:
+            return mm(gated_rmsnorm_q8(o, proj[:, self.z_off:], PS, L["norm_w"], self.d.eps, M), L["out"])
         yn = gated_rmsnorm_strided(o.view(-1, D), proj[:, self.z_off:], PS, L["norm_w"], self.d.eps)
         return mm(yn.view(M, H * D), L["out"], T == 0)
 
@@ -372,7 +386,8 @@ class Backbone:
         for i, L in enumerate(self.layers):
             y = self._gdn(i, L, x, st, B, T) if L["gdn"] else self._attn(i, L, x, st, B, T)
             x = add_rmsnorm(h, y, L["post_w"], eps, q8)
-            y = mm(silu_mul(mm(x, L["gu"], T == 0), q8), L["down"], T == 0)
+            y = glu(x, L["gu"]) if q8 else silu_mul(mm(x, L["gu"], T == 0))
+            y = mm(y, L["down"], T == 0)
             last = i + 1 == n
             x = add_rmsnorm(h, y, self.final_w if last else self.layers[i + 1]["in_w"], eps, q8 and not last)
         return x

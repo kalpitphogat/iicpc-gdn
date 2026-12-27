@@ -26,16 +26,8 @@ def prof(name, fn, reps=3):
 for B, T in [(1, 4096), (8, 512)]:
     ids = torch.randint(1000, 150000, (B, T), generator=g, device="cuda")
     prof(f"prefill B={B} T={T}", lambda: bb.prefill(ids, T))
-for B, T in [(1, 512), (32, 256)]:
-    ids = torch.randint(1000, 150000, (B, T), generator=g, device="cuda")
-    nxt = torch.randint(1000, 150000, (B,), generator=g, device="cuda")
-    bb.prefill(ids, T + 40); bb.decode(nxt); bb.decode(nxt)
-    def step():
-        for _ in range(8):
-            bb.st.graph.replay()
-    # time graph replays with events
-    torch.cuda.synchronize(); s = torch.cuda.Event(enable_timing=True); e = torch.cuda.Event(enable_timing=True)
-    s.record(); step(); e.record(); e.synchronize()
-    print(f"==== decode B={B} ctx={T}: {s.elapsed_time(e) / 8:.3f} ms per step (graph replay)")
-    bb.prefill(ids, T + 40); bb.decode(nxt)
-    prof(f"decode-graph B={B}", lambda: bb.st.graph.replay(), reps=8)
+ids = torch.randint(1000, 150000, (32, 256), generator=g, device="cuda"); nxt = ids[:, 0].clone()
+bb.prefill(ids, 256 + 128); st = bb.st
+def steps():
+    for i in range(8): bb.triton_step(st, i == 7)
+prof("decode B=32, 8 eager steps (one with write-back)", steps)

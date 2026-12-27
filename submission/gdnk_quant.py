@@ -11,7 +11,7 @@ import triton.language as tl
 GROUP = 64
 # Launch settings, swept on an RTX 4060 Ti. gemm: (BM, BN, warps, stages); gemv / few-row gemm: (BN, warps, stages),
 # with separate ones for the LM head (many more rows than the layer weights).
-CFG = dict(gemm=(128, 128, 4, 3), gemv=(32, 8, 2), gemv_head=(8, 4, 1), few=(16, 2, 4), few_head=(16, 2, 3))
+CFG = dict(gemm=(128, 128, 4, 3), glu=(64, 4, 3), gemv=(32, 8, 2), gemv_head=(8, 4, 1), few=(16, 2, 4), few_head=(16, 2, 3))
 SCALE_DT = torch.float16         # storage of the weight scales (as 4096 x scale, which keeps them in fp16's normal range)
 
 
@@ -87,6 +87,47 @@ def _gemm_w8a8(x_ptr, sx_ptr, w_ptr, sw_ptr, y_ptr, M, N, SM, K: tl.constexpr, G
         sb = tl.load(sw_ptr + n * (K // G) + g, mask=mn, other=0.0).to(tl.float32)
         acc += tl.dot(a, b, out_dtype=tl.int32).to(tl.float32) * sa[:, None] * sb[None, :]
     tl.store(y_ptr + m[:, None] * N + n[None, :], (acc * SM).to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
+
+
+@triton.jit
+def _gemm_glu_w8a8(x_ptr, sx_ptr, w_ptr, sw_ptr, q_ptr, s_ptr, M, SM, I: tl.constexpr, K: tl.constexpr, G: tl.constexpr,
+                   BM: tl.constexpr):
+    """MLP in one pass: rows n (gate) and I + n (up) of the merged weight for one output group of G units; writes
+    silu(gate) * up as int8 with its scale. The bf16 roundings are those of separate kernels, but the two products
+    (8 bytes per unit with the read-back) never go to memory."""
+    m = tl.program_id(0) * BM + tl.arange(0, BM)
+    pg = tl.program_id(1)
+    k = tl.arange(0, G)
+    n = pg * G + k
+    mm = m < M
+    gate = tl.zeros((BM, G), dtype=tl.float32)
+    up = tl.zeros((BM, G), dtype=tl.float32)
+    for g in range(0, K // G):
+        a = tl.load(x_ptr + m[:, None] * K + g * G + k[None, :], mask=mm[:, None], other=0)
+        b = tl.load(w_ptr + n[None, :] * K + g * G + k[:, None])
+        c = tl.load(w_ptr + (I + n[None, :]) * K + g * G + k[:, None])
+        sa = tl.load(sx_ptr + m * (K // G) + g, mask=mm, other=0.0)[:, None]
+        sb = tl.load(sw_ptr + n * (K // G) + g).to(tl.float32)[None, :]
+        sc = tl.load(sw_ptr + (I + n) * (K // G) + g).to(tl.float32)[None, :]
+        gate += tl.dot(a, b, out_dtype=tl.int32).to(tl.float32) * sa * sb
+        up += tl.dot(a, c, out_dtype=tl.int32).to(tl.float32) * sa * sc
+    gate = (gate * SM).to(tl.bfloat16).to(tl.float32)
+    up = (up * SM).to(tl.bfloat16).to(tl.float32)
+    v = ((gate * tl.sigmoid(gate)).to(tl.bfloat16).to(tl.float32) * up).to(tl.bfloat16).to(tl.float32)
+    s = tl.maximum(tl.max(tl.abs(v), axis=1), 1e-9) / 127.0
+    v = v / s[:, None]
+    tl.store(q_ptr + m[:, None] * I + n[None, :], tl.where(v >= 0, v + 0.5, v - 0.5).to(tl.int32).to(tl.int8), mask=mm[:, None])
+    tl.store(s_ptr + m * (I // G) + pg, s, mask=mm)
+
+
+def glu(x, W):
+    """x: Q8 [M, K]; W: QWeight [2 I, K], gate rows then up rows -> silu(x gate^T) * (x up^T) as Q8 [M, I]."""
+    M, I = x.shape[0], W.N // 2
+    y = Q8(M, I, x.device)
+    BM, nw, ns = CFG["glu"]
+    _gemm_glu_w8a8[(triton.cdiv(M, BM), I // GROUP)](x.q, x.s, W.w, W.s, y.q, y.s, M, 1.0 / W.mul, I=I, K=W.K, G=GROUP,
+                                                     BM=BM, num_warps=nw, num_stages=ns)
+    return y
 
 
 @triton.jit

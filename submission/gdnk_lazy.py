@@ -66,6 +66,7 @@ def gdn_decode_lazy(y, a, b, ab_stride, A_log, dt_bias, state, hist, n, flush):
     B = y.shape[0]
     o = torch.empty(B, H, D, device=y.device, dtype=y.dtype)
     BV = 32
+    nw = 1 if torch.cuda.get_device_capability(y.device) >= (8, 0) else 4     # compared inside the decode step
     _gdn_decode_lazy[(D // BV, B * H)](y, a, b, A_log, dt_bias, state, hist.k, hist.d, hist.g, n, o, ab_stride,
-                                       HH=H, DD=D, BV=BV, R=ROWS, FLUSH=flush, num_warps=4)
+                                       HH=H, DD=D, BV=BV, R=ROWS, FLUSH=flush, num_warps=nw)
     return o
