@@ -7,7 +7,7 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li>One program handles a tile of <b>BN rows &times; 128 columns</b>: 16 rows with 4 warps for N &le; 4096, and 2 rows with 1 warp for larger N, which keeps more small programs in flight. The grid is <code>ceil(N / BN)</code>.</li>
+<li>One program handles a tile of <b>BN rows &times; 128 columns</b>: 1 row for N &le; 64, 8 rows for N &le; 4096 (1 warp each), and 16 rows with 2 warps for larger N. The grid is <code>ceil(N / BN)</code>.</li>
 <li>The whole operation is one kernel: the row sum of squares, the reciprocal square root, the weight, sigmoid(z), and both products. The baseline runs 11 separate PyTorch kernels, each a full pass over memory.</li>
 </ul>
 
@@ -15,7 +15,7 @@
 <ul>
 <li>Each element of x and z is read once and each element of y is written once (6 bytes per element in total). There is no shared-memory staging: a row of 128 bf16 values is a single coalesced 256-byte access.</li>
 <li>All arithmetic is in fp32 registers, and the output is rounded to bf16 once. The worst relative L2 error over all checked cases is far below the limit (1e-2).</li>
-<li><b>Strided variant (own design):</b> z can be addressed as <code>(row / 16) &middot; stride + (row % 16) &middot; 128</code>. The backbone therefore reads z directly out of the fused projection output, with no copy. The slot function is the contiguous case (stride = 2048).</li>
+<li><b>Strided variant (own design):</b> z can be addressed as <code>(row / 16) &middot; stride + (row % 16) &middot; 128</code>. The backbone therefore reads z directly out of the fused projection output, with no copy. In prefill, a variant of the kernel writes its output as int8 for the next matrix product. The slot function is the contiguous case (stride = 2048).</li>
 </ul>
 
 <h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>

@@ -63,7 +63,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <tr><td>conv1d_prefill</td><td>32&times;128 tiles, 4 shifted cached loads, state copied in the same pass</td><td>{{ms:u:conv1d_prefill:2}} ms (floor 1.40)</td><td>84%</td></tr>
 <tr><td>gdn_decode</td><td>128&times;BV state slice per program, fused rank-1 update, in place</td><td>2.10 ms (floor 1.86)</td><td>89%</td></tr>
 <tr><td>gated_rmsnorm</td><td>small row tiles, a single pass</td><td>{{ms:u:gated_rmsnorm:3}} ms (floor 0.70)</td><td>86%</td></tr>
-<tr><td>conv1d_decode</td><td>[256, 4] state tile, shift by reading j+1</td><td>launch-bound at B = 1 (4 &micro;s)</td><td>&ndash;</td></tr></table>
+<tr><td>conv1d_decode</td><td>4 state values as one 64-bit word, shift by 16 bits</td><td>launch-bound at B = 1 (4 &micro;s)</td><td>&ndash;</td></tr></table>
 <ul style="margin-top:6mm"><li>All math is fp32 in registers with one rounding to bf16. Conv states are bit-exact copies.</li>
 <li><b>Strided variants:</b> every kernel can read straight from the fused projection output, so the backbone needs no slicing copies.</li></ul>
 <div class="foot"><span>Floor = bytes moved &divide; 288 GB/s (RTX 4060 Ti)</span><span>5</span></div></div>
@@ -73,11 +73,11 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <ul><li><b>int8 weights,</b> one scale per 64 columns, chosen for the least rounding error: about half the bytes per decode step.</li>
 <li><b>int8 activations in prefill only,</b> on int8 tensor cores.</li>
 <li><b>Merged projections:</b> 4 products per layer instead of 7&ndash;8.</li>
-<li><b>Fused kernels:</b> add + norm, silu&middot;up, and attention prep.</li></ul></div>
+<li><b>Fused kernels:</b> the MLP's gate and up products, silu and int8 output are one kernel in prefill (1.37&times; faster than separate ones). Also add + norm and attention prep.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Decode</b></p>
 <ul><li><b>Batch 1: one persistent CUDA kernel</b> for all 24 layers and the LM head, one block per SM. Blocks wait for each other's data instead of ending, while a prefetch warp keeps memory busy.</li>
 <li><b>Larger batches:</b> 245 Triton kernels, replayed as a CUDA graph. The baseline launches 1,861.</li>
-<li><b>Deferred state writes:</b> the large recurrent state is read every step but written back only every 8th. Same arithmetic, about half the traffic.</li></ul></div></div>
+<li><b>Deferred state writes:</b> the large recurrent state is read every step but written back only every 8th, and stored in fp16 for batches. That is about a quarter of the traffic.</li></ul></div></div>
 <div class="foot"><span>Prefill runs in groups of at most 16k tokens, so memory stays bounded up to 64 &times; 4096</span><span>6</span></div></div>
 
 <div class="s"><h2>End-to-end results</h2>

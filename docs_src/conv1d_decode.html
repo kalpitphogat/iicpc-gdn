@@ -7,8 +7,8 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li>The grid is <code>(6144 / 256, B)</code> with 4 warps. Each program owns 256 channels of one sequence and loads its state as one <b>[256, 4] tile</b> (8 contiguous bytes per channel).</li>
-<li><b>Shift without a copy:</b> the program reads <code>state[c, j+1]</code> for j &lt; 3 and takes x for j = 3, then writes the result back over the same tile. Each (b, c) belongs to exactly one program, and all reads come before the store, so the in-place update is safe.</li>
+<li>Each program owns 1024 channels of one sequence (512 for B &ge; 128). The four bf16 state values of a channel are contiguous, so they are loaded as <b>one 64-bit word</b>, and so are its four weights: one load per channel instead of four.</li>
+<li><b>Shift without a copy:</b> moving the state left by one position is a 16-bit right shift of the word, with x placed in the top 16 bits. The word is then stored back in place. Each (b, c) belongs to exactly one thread, which loads the word before it stores it, so the in-place update is safe.</li>
 <li>The new state, the 4-tap dot product and SiLU are fused into a single launch. The baseline uses <code>torch.cat</code>, <code>copy_</code>, a multiply, a sum and SiLU: 7 kernels and an extra state round trip.</li>
 </ul>
 
@@ -26,5 +26,5 @@
 <p>At B = 1 the time is essentially the cost of one kernel launch (about 4 &micro;s) for 0.17 MB of data. Larger batches are limited by memory traffic: about 4 MB at B = 32 and 31 MB at B = 256, counting the state twice (read and write). Inside the backbone the call is part of the decode CUDA graph, which removes most of its launch cost.</p>
 
 <h2>Existing code used</h2>
-<p>The approach (one program per block of channels: shift, append, then SiLU of the dot product) is the same as the handout's example <code>examples/triton_conv_decode</code>. Our own changes are three. First, the state is loaded and stored as one [256, 4] tile rather than as 4 separate per-tap accesses. Second, there is a strided-input variant for the backbone. Third, the block size is different (256 instead of 1024). No other code is used.</p>
+<p>The approach (one program per block of channels: shift, append, then SiLU of the dot product) is the same as the handout's example <code>examples/triton_conv_decode</code>. Our own changes are three. First, state and weights are handled as 64-bit words, and the shift is an integer shift, rather than 4 separate per-tap accesses. Second, there is a strided-input variant for the backbone. Third, the block size depends on B. No other code is used.</p>
 </body></html>
