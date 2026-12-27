@@ -1,5 +1,7 @@
 # Code review of `submit-v2`
 
+> Written on 26 December about the older code (`submit-v2`). Line numbers and some findings no longer apply; the guide and the interview questions describe the current code.
+
 Reviewed as the organisers' reviewer would: `submission/` and `docs_src/` against `kit/CODEBASE.md` and the rules in the problem statement. File and line numbers are those of tag `submit-v2`. Submission code was **not** changed.
 
 **Short verdict:** I found no wrong result for B 1–64 and T 1–4096, no result caching, no input detection and no changed PyTorch flags. The serious problems are accuracy margin, one packaging trap and some claims in the PDFs.

@@ -1,10 +1,12 @@
 # Study guide: your GDN submission, from zero
 
-This describes the code at git tag **`submit-v2`**. `gdnk_b1.py` and `gdnk_recur.py` are newer experiments. They are **not** part of the submission.
+This describes the code of **27 December** (branch `main`). The older tag `submit-v2` has no persistent kernel, no fp16 states, no fused MLP kernel and no prefetching; it reached 5.08x on the 4060 Ti.
+
+**The T4 numbers are from the older code.** Today's code has not run on a T4 yet.
 
 Numbers come from `results/final_u7.json` (RTX 4060 Ti), `results/final_t4.json` (Tesla T4), `NOTES.md` and `results/night-*/results.txt`. Where a number is something I worked out by hand, it says so.
 
-To see the submitted code: `git show submit-v2:submission/gdnk_prefill.py`.
+The code is in `submission/`.
 
 ---
 
@@ -12,8 +14,8 @@ To see the submitted code: `git show submit-v2:submission/gdnk_prefill.py`.
 
 - The model is Qwen3.5-0.8B. It has 24 layers: 18 Gated DeltaNet (GDN) layers and 6 attention layers.
 - Part 1: we rewrote five small functions of the GDN layers as GPU kernels (in Triton).
-- Part 2: we rewrote the whole model (the "backbone"). It stores weights as int8 and records one decode step as a CUDA graph.
-- Result: **5.08x** end to end on a 4060 Ti, **4.82x** on a T4. Top-1 agreement 98.2% and 99.0%. The limit is 98%.
+- Part 2: we rewrote the whole model (the "backbone"). It stores weights as int8. At batch 1, one CUDA kernel runs the whole decode step. For larger batches the step is 245 small kernels, recorded as a CUDA graph.
+- Result: **5.94x** end to end on a 4060 Ti, **4.82x** on a T4 (older code). Top-1 agreement 98.8% and 99.0%. The limit is 98%.
 
 ---
 
@@ -177,7 +179,7 @@ Example with a row of 2: x = [3, 4]. mean(x²) = 12.5. sqrt = 3.54. x/rms = [0.8
 
 **Baseline:** 11 kernels (cast to fp32, square, mean, sqrt, multiply, …).
 
-**Ours:** one kernel. One program takes a tile of BN rows × 128 columns: BN = 16 with 4 warps if N ≤ 4096, else 2 rows with 1 warp. All math in fp32 registers. One rounding to bf16 at the end.
+**Ours:** one kernel. One program takes a tile of BN rows × 128 columns: 1 row for N ≤ 64, 8 rows for N ≤ 4096 (both 1 warp), else 16 rows with 2 warps. All math in fp32 registers. One rounding to bf16 at the end.
 
 **Trick:** `gated_rmsnorm_strided` can read z from the middle of a wider tensor. A **stride** is the distance in memory from one row to the next. The backbone uses this to avoid copying z out.
 
@@ -201,7 +203,7 @@ Example, one channel: inputs 1, 2, 3 and weights [0.1, 0.2, 0.3, 0.4] (oldest fi
 
 **Baseline:** `torch.cat`, `copy_`, multiply, sum, SiLU: 7 kernels.
 
-**Ours:** grid `(6144/256, B)`. Each program loads a [256 channels, 4] tile of the state, builds the new tile, stores it, and computes the output from it.
+**Ours:** the 4 state values of a channel are 4 × 16 bits, so one channel's state is a single **64-bit word**. Shifting the state left by one token is then one integer shift by 16 bits, plus the new value in the top 16 bits. One program does this for a block of channels (1024 for B < 128, else 512) and computes the output from the same registers.
 
 **Why faster:** one launch. At small B the time is almost only launch cost (0.0041 ms at B = 1).
 
@@ -373,11 +375,15 @@ Scales are stored in fp16 as 4096 × scale (small scales would otherwise lose pr
 
 ### 6.3 Why activations are int8 only in prefill
 
-**Prefill** has many tokens, so it is limited by arithmetic. int8 × int8 runs on int8 tensor cores (`_gemm_w8a8`): each group of 64 is summed exactly in **int32**, then multiplied by the two scales and added in fp32. The kernels that produce activations write int8 directly (`_add_rmsnorm_q8`, `_silu_mul_q8`).
+**Prefill** has many tokens, so it is limited by arithmetic. int8 × int8 runs on int8 tensor cores (`_gemm_w8a8`): each group of 64 is summed exactly in **int32**, then multiplied by the two scales and added in fp32. The kernels that produce activations write int8 directly.
 
 **Decode** has one token per sequence, so it is limited by reading weights from memory. Quantizing activations would save almost no time and add more error. So activations stay bf16. Every int8 integer is exact in bf16, so only the weights are approximate. The presentation reports that int8 activations in decode gave 97.6% top-1, below the limit.
 
-Batch 1 uses its own matrix-vector kernel (`_gemv_w8`). Small batches use `_gemm_w8`.
+Batched decode uses `_gemm_w8`. Batch 1 uses the persistent kernel (section 6.9), or `_gemv_w8` when that falls back to Triton. Prompts of at most 32 tokens in total (`SMALL_ROWS`) use it too: with so few tokens, reading the weights is the limit there as well.
+
+**Choosing the scale (`best_scale`).** The simplest scale is (largest value ÷ 127). A slightly smaller scale clips the largest value but rounds the other 63 more finely. We try 31 candidates per group and keep the one with the smallest total squared error. This changes only the numbers stored, so it costs no speed.
+
+**Prefetching.** Between two matrix products, small kernels run and memory is nearly idle. So the last programs of each product ask for the start of the next weight matrix (or state) to be loaded into the L2 cache. This is only a hint to the hardware: it cannot change a result. It made decode about 6% faster at batch 2, 9% at batch 8 and 2% at batch 32.
 
 ### 6.4 The T4 path
 
@@ -390,7 +396,7 @@ The T4 therefore keeps two copies of each weight matrix. This costs memory.
 ### 6.5 Fused kernels
 
 - residual add + RMSNorm (`_add_rmsnorm_kernel`). A **residual** adds a layer's input to its output.
-- silu(gate) × up in the MLP (`_silu_mul_kernel`). The **MLP** is the small two-layer network in each block.
+- the **MLP** (the small two-layer network in each block). In prefill, one kernel (`_gemm_glu_w8a8`) computes the gate and up products, silu(gate) × up, and the int8 output. Two large intermediate arrays (59 MB per layer at 4,096 tokens) never go to memory. It is 1.37x faster than separate kernels, with bit-identical output. In decode, silu(gate) × up is its own small kernel (`_silu_mul_kernel`).
 - attention preparation (`_attn_prep_kernel`): norm of q and k, **RoPE** (rotates q and k by an angle that depends on position), writing the KV cache.
 - decode attention, **split-K**: the keys are cut into slices of 64. Each program handles one slice for the 4 query heads that share a key head. It keeps a running maximum, sum and weighted total (**online softmax**, so it never needs all scores at once). A second kernel merges the slices (`_attn_decode_split`, `_attn_decode_merge`).
 
@@ -404,7 +410,9 @@ Keep the old S₀ in memory. For 7 steps, do not rewrite it. Save only each upda
 
 `S = e^{G} S₀ + Σᵢ e^{G−Gᵢ} kᵢ dᵢᵀ`
 
-The kernel reads S₀, adds the effect of the history, and gets the same Sᵀk and Sᵀq. On the 8th step it writes the full state back and empties the history. Per 8 steps: 8 reads + 1 write instead of 8 + 8. The arithmetic is the same maths. `check_math.py` section 3 confirms it in fp64.
+The kernel reads S₀, adds the effect of the history, and gets the same Sᵀk and Sᵀq. On the 8th step it writes the full state back and empties the history. Per 8 steps: 8 reads + 1 write instead of 8 + 8. The maths is the same. `check_math.py` section 3 confirms it in fp64.
+
+For batches above 1, the stored state is **fp16** instead of fp32, which halves the traffic again. All arithmetic on it stays fp32; only the stored copy is rounded, and only once every 8 steps. Batch 1 keeps fp32.
 
 Note: the backbone uses this. The part-1 `gdn_decode` slot does not (its contract says the state must be updated every call).
 
@@ -416,11 +424,30 @@ The first decode step for a new (batch, max length) runs normally. Then the step
 
 The counter must be on the GPU, because a replay cannot take new Python values.
 
-A decode step is **245 kernels**. The baseline launches **1,861**. (The docstring says 244; it is one out of date.)
+At batch 1 the graph holds **1 kernel** (section 6.9). For larger batches it holds **245**. The baseline launches **1,861**.
 
 ### 6.8 Memory for large batches
 
 Prefill processes at most 16,384 tokens at a time (`PREFILL_TOKENS`). Sequences do not depend on each other, so splitting the batch changes nothing but memory use.
+
+### 6.9 The persistent batch-1 kernel (`gdnk_mega.cu`, `gdnk_mega.py`)
+
+**The problem.** At batch 1 the step is limited by reading 776 MB of weights. But with 245 kernels in a chain, memory goes idle at every boundary: one kernel winds down, the next starts up.
+
+**The idea.** Launch **one** CUDA C++ kernel that runs all 24 layers and the LM head. It has one block per SM (34 on the 4060 Ti). Each block computes its own share of the rows of every matrix.
+
+**How blocks exchange results.** Every block needs the whole activation vector before the next matrix. A normal barrier would make all blocks wait for the slowest one, every time. Instead each activation is a 32-bit word: the upper 16 bits are a **step number** (epoch), the lower 16 bits are the bf16 value. A reader looks at the word until the epoch is the one it expects. Value and epoch are written together, so a reader can never see a new epoch with an old value.
+
+**Keeping memory busy.** Each block has 9 warps: 8 compute, and 1 only **prefetches** the next weights into L2, a fixed distance ahead. While the compute warps wait for activations, DRAM keeps streaming.
+
+**What can go wrong, and what we do:**
+- Blocks wait for each other, so all of them must be on the GPU at the same time. We use exactly one per SM and launch cooperatively.
+- Every wait has a 2-second **timeout**. If one fires, the logits are NaN, and from the next prefill on the Triton decode is used.
+- When the model is loaded, 4 steps are compared with the Triton decode. If they differ, or `nvcc` is missing, or the GPU is older than Ampere (like the T4), the Triton decode is used from the start.
+
+**Result:** 3.83 → 3.13 ms per step on the 4060 Ti.
+
+**Credit:** the scheme (one block per SM, a warp that only streams weights, step numbers stored with the data) is adapted from SamuelReeder/megakernels, MIT licence. The file header lists what was adapted and what was written for this project. **Say this openly in the interview.**
 
 ---
 
@@ -442,11 +469,11 @@ Count the weights read in one step (my arithmetic from the shapes):
 
 In int8 with scales: 752 M × 1.03 = 776 MB. At 288 GB/s: **2.69 ms**. Add the GDN states (18.9 MB read per step, one write every 8 steps, about 0.07 ms): about **2.77 ms**.
 
-Measured: **3.83 ms**. So we are at about 72% of the floor. In bf16 the weights alone would be 1.5 GB, at least 5.2 ms. So int8 moved the floor, not only our time.
+Measured: **3.13 ms**. So we run at about 88% of the memory limit. With 245 separate kernels it was 3.83 ms (72%). In bf16 the weights alone would be 1.5 GB, at least 5.2 ms. So int8 moved the floor, not only our time.
 
 (`NOTES.md` says "about 90% of the floor, 1.6 GB". That is about the older bf16 version.)
 
-The gap: 97 int8 matrix-vector products and about 150 small kernels. Each has start-up and wind-down time where the memory system is not full. (The cause is a likely explanation, not a profile.)
+The rest: real memory never reaches its full rated speed, and blocks still wait for each other a little. (A likely explanation, not a profile.)
 
 ### The other floors (4060 Ti)
 
@@ -465,15 +492,17 @@ Per token and head: Sᵀk, Sᵀq and the update are each 128 × 128 multiply-add
 
 | scenario | 4060 Ti: baseline → ours (ms) | speedup | T4: baseline → ours (ms) | speedup |
 |---|---|---|---|---|
-| prefill B=1, T=4096 | 605.7 → 91.0 | 6.66x | 2554 → 749 | 3.41x |
-| prefill B=8, T=512 | 589.1 → 82.9 | 7.11x | 2236 → 440 | 5.08x |
-| decode B=1 | 11.69 → 3.83 | 3.05x | 41.16 → 6.59 | 6.24x |
-| decode B=32 | 31.71 → 6.91 | 4.59x | 94.37 → 18.73 | 5.01x |
-| **geometric mean** | | **5.08x** | | **4.82x** |
+| prefill B=1, T=4096 | 605.8 → 84.1 | 7.20x | 2554 → 749 | 3.41x |
+| prefill B=8, T=512 | 591.7 → 75.1 | 7.88x | 2236 → 440 | 5.08x |
+| decode B=1 | 12.08 → 3.13 | 3.84x | 41.16 → 6.59 | 6.24x |
+| decode B=32 | 31.78 → 5.58 | 5.70x | 94.37 → 18.73 | 5.01x |
+| **geometric mean** | | **5.94x** | | **4.82x** |
 
-The **geometric mean** of 4 numbers is the 4th root of their product. It stops one big speedup from dominating.
+The **geometric mean** of 4 numbers is the 4th root of their product. It stops one big speedup from dominating. (T4 columns: older code.)
 
-In one 1×4096 prefill on the 4060 Ti, matrix products took 50% and gdn_prefill 12% (`night-20261225-2359`).
+The final scoring may use other sizes. Over 29 sizes on the 4060 Ti: decode 3.3–5.9x, prefill with 1,024 or more tokens in total about 7–9x. The weakest is one prompt of about 128 tokens: 2.9x.
+
+In a 1×4096 prefill on the 4060 Ti, the matrix products take about half of the time.
 
 ---
 
@@ -493,12 +522,12 @@ Conv states must be exact. All our cases pass. (`study/check_interp.py` also run
 
 | | dev set top-1 | mismatches of 1,712 | mean KL |
 |---|---|---|---|
-| 4060 Ti | 98.25% | 30 | 1.6e-3 |
-| T4 | 99.01% | 17 | 8.7e-4 |
+| 4060 Ti | 98.77% | 21 | 1.6e-3 |
+| T4 (older code) | 99.01% | 17 | 8.7e-4 |
 
 ### Why top-1 is close to the limit on the 4060 Ti
 
-98% of 1,712 allows 34 misses. We have 30. **The margin is 4 positions.**
+98% of 1,712 allows 34 misses. We have 21. **The margin is 13 positions.** Before `best_scale` it was only 4.
 
 Reasons:
 1. Even exact code is not at 100%. The organisers report 99.1–99.2% for optimized bf16 kernel sets. When two words have nearly the same score, any tiny rounding can swap them.
@@ -506,7 +535,7 @@ Reasons:
 
 The T4 scores higher because its prefill and batched decode use fp16 weights, not int8.
 
-Larger tests: 98.4% on 1.25 million WikiText positions with random batch shapes (`night-20261224-2338`: 515,250 + 741,189 positions). Also 98.5% on the organisers' text, 98.5% on WikiText, 98.9% on source code (34k positions each). **Careful:** these ran on 23 December, *before* the weight scales were changed to fp16 and before the last tuning. A side test of fp16 scales gave 98.50% against 98.54%. Re-run this on the final code.
+Larger test of this exact code: about 472,000 WikiText positions with random batch shapes gave **98.5%**, with no failure. By kind of text (about 24,600 positions each, code of 27 December morning): the organisers' text 98.6%, WikiText 98.7%, source code 98.9%.
 
 ---
 
@@ -521,6 +550,8 @@ Larger tests: 98.4% on 1.25 million WikiText positions with random batch shapes 
 | one scale per whole weight row | rejected for accuracy | one large value spoils the row | presentation |
 | int8 activations in decode | 97.6% top-1 | below the limit | presentation |
 | cuBLAS loop for the T4 state pass | slower than Triton | many small launches | NOTES.md |
+| replaying short prefills as CUDA graphs | at most 1.05x | the kernels themselves take most of the time | 27 December |
+| gdn_prefill in CUDA C++ (two versions, meant for the T4) | 3–5x slower on the 4060 Ti | ours uses bf16 tensor cores there; not yet timed on a T4 | 27 December |
 | all-bf16 backbone prefill (old design) | 98.7% vs 98.9% | a bit less accurate | NOTES.md |
 
 ---
@@ -532,7 +563,8 @@ Larger tests: 98.4% on 1.25 million WikiText positions with random batch shapes 
 - Group-wise int8 quantization: a standard published technique.
 - conv1d_decode approach: the organisers' Triton example.
 - PyTorch (cuBLAS, scaled dot-product attention, CUDA graphs) and Triton.
-- flash-linear-attention: used only as a speed comparison.
+- SamuelReeder/megakernels (MIT): the scheme of the persistent batch-1 kernel (section 6.9).
+- flash-linear-attention: used only as a speed comparison (7.5 ms against our 2.35 ms at 1 × 16384 on the 4060 Ti).
 
 **Ours:** the Triton kernels, the prefill rewrite on raw inputs with T = (I+L)⁻¹, the backbone, int8 kernels, deferred state writes, the graph design.
 

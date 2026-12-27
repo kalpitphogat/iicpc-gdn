@@ -5,14 +5,14 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 ## Basics
 
 **1. What did you build?**
-"Fast GPU code for Qwen3.5-0.8B. Five Triton kernels for its Gated DeltaNet layers, and a full backbone with int8 weights and a CUDA-graph decode step. On the organisers' tool it is about 5 times faster than the baseline on a 4060 Ti, and 4.8 times on a T4."
+"Fast GPU code for Qwen3.5-0.8B. Five Triton kernels for its Gated DeltaNet layers, and a full backbone with int8 weights, where one persistent CUDA kernel runs the whole batch-1 decode step. On the organisers' tool it is about 5.9 times faster than the baseline on a 4060 Ti, and 4.8 times on a T4."
 
 **2. What is a GPU kernel?**
 "A function that runs on the GPU as many independent blocks of threads. Each block picks its part of the data from its id."
 
 **3. What is a warp? Why do you care?**
 "32 threads that execute together. I choose warps per program. More warps means a bigger program. Fewer means more programs in flight, which can hide memory delay better."
-*Follow-up: where did that matter?* "gated_rmsnorm uses 16 rows and 4 warps for small N, and 2 rows with 1 warp for large N."
+*Follow-up: where did that matter?* "gated_rmsnorm uses small tiles with 1 warp for small N, and 16 rows with 2 warps for large N."
 
 **4. What is Gated DeltaNet?**
 "A linear attention layer. Instead of a growing cache it keeps a 128 by 128 matrix per head. Each token decays it, then corrects it with the difference between the true value and what the matrix predicted."
@@ -38,8 +38,7 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 "Loads before the start of the sequence are masked and read as zero. The saved state is zero-padded the same way. Tiny shapes are in the correctness check."
 
 **11. You update the conv state in place. Is that safe?**
-"Each channel of each sequence belongs to one program. A program loads the old tile and then stores the new one."
-*Follow-up: can one thread overwrite a value before another reads it?* "Inside a program, that depends on how Triton assigns the 4 taps to threads. It passes the exact-match check, and the organisers' example uses the same pattern. I would not claim Triton guarantees it." (CODE_REVIEW, lower-priority list.)
+"Yes. The four 16-bit values of a channel are one 64-bit word, and each word is read and written by one thread only. It shifts the word by 16 bits, adds the new value and stores it."
 
 **12. Why can gdn_decode split the state into column blocks?**
 "The update of value column j only reads column j, plus q and k. So the columns are independent. Each program redoes the normalization of q and k; that is cheap and avoids communication."
@@ -92,33 +91,33 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 "Triton does not use the T4's tensor cores for tl.dot, so my matrix products run on the ordinary units. The fix would be cuBLAS or CUDA with tensor-core instructions. I tried a cuBLAS loop for the state pass and it was slower, because of many small launches."
 
 **27. What would you try next there?**
-"Two ideas. Keep the 128 × BV state in registers and do the recurrence with no matrix products at all. Or write the scan in CUDA C++ with WMMA, which is the direct way to use T4 tensor cores. Neither is in the submission." (Only say this if you have looked at `gdnk_recur.py` or `submission/experiments/`.)
+"Writing the scan in CUDA C++, which can use the T4's tensor cores directly. I have two drafts that pass the correctness tests. On the 4060 Ti they are 3 to 5 times slower than my Triton version, so they are not in the submission." *(T4 timing is still pending; update this answer when it arrives.)*
 
 ## Backbone
 
 **28. What did you change besides the kernels?**
-"Merged projections, int8 weights, fused small operations, deferred state writes, and decode recorded as a CUDA graph."
+"Merged projections, int8 weights, fused operations, deferred state writes, prefetching, and decode as a CUDA graph. At batch 1 that graph is a single kernel."
 
 **29. Why groups of 64 for int8?**
 "One scale per row lets a single large weight ruin the whole row. A scale per 64 keeps errors local and costs only 3% extra bytes. 64 also fits a tensor-core operand."
 *Follow-up: why not 16?* "More scale bytes and more scale multiplications. I did not sweep this in the final code, so I will not claim 64 is optimal."
 
 **30. Why not int4?**
-"int4 halves the bytes again, so batch-1 decode could get faster. But we are already only 4 positions from the accuracy limit with int8. int4 has 16 levels instead of 256. There is no int4 tensor core on these GPUs through Triton, so prefill would need unpacking. It would need something smarter, like fitting the quantization to the data. I did not try it."
+"int4 halves the bytes again, so batch-1 decode could get faster. But int8 already uses about 60% of the misses the limit allows: 21 of 34. int4 has 16 levels instead of 256. There is no int4 tensor core on these GPUs through Triton, so prefill would need unpacking. It would need something smarter, like fitting the quantization to the data. I did not try it."
 
 **31. Why int8 activations only in prefill?**
 "Prefill is limited by arithmetic, so int8 tensor cores help. Decode is limited by reading weights, so int8 activations would add error for little speed. The test gave 97.6%, a fail."
 
 **32. Explain deferred state writes. Is it exact?**
-"A step needs only Sᵀk and Sᵀq. I keep the old state, save each rank-one update in a history, and add the history's effect when reading. Every 8th step I write it all back. In exact arithmetic it equals the normal update. In fp32 the rounding differs slightly."
+"A step needs only Sᵀk and Sᵀq. I keep the old state, save each rank-one update in a history, and add the history's effect when reading. Every 8th step I write it all back. In exact arithmetic it equals the normal update. In floating point the rounding differs slightly. For batches the stored copy is fp16, with all arithmetic in fp32."
 *Follow-up: why 8?* "A longer history saves more writes but costs more arithmetic per read. The history buffer has 16 rows, the minimum size for a Triton dot. The period is 8."
 
 **33. Why does a CUDA graph help? What are the limits?**
-"A decode step is 245 small kernels. Launching each from Python costs a few microseconds. A graph replays them with one call. But shapes and addresses must be fixed, so everything is preallocated, and anything that changes per step, like the position, lives in GPU memory."
+"For batches, a decode step is 245 small kernels. Launching each from Python costs a few microseconds. A graph replays them with one call. But shapes and addresses must be fixed, so everything is preallocated, and anything that changes per step, like the position, lives in GPU memory."
 *Follow-up: what if decode is called more than max_len − T times?* "It would write past the cache. The interface promises it will not happen. There is no check in my code."
 
-**34. Why is batch-1 decode still 30% above its floor?**
-"A step reads about 776 MB, at least 2.7 ms. I measure 3.83 ms. There are about 97 matrix-vector kernels and 150 small ones in a strict chain. Each has start and end periods where memory is not saturated. That explanation is my best guess; I have not profiled it kernel by kernel."
+**34. How close is batch-1 decode to its floor?**
+"A step reads about 776 MB of weights, so at least 2.8 ms with the states. I measure 3.13 ms, about 88% of the memory limit. With 245 separate kernels it was 3.83 ms, because memory went idle at every kernel boundary."
 
 **35. What happens to memory at batch 64 and length 4096?**
 "Prefill is done in groups of at most 16k tokens. On the T4 the stress test with both models loaded peaked at 12.65 to 12.93 GiB; NOTES says 13.7 GiB with shared weights. It is tight there."
@@ -129,29 +128,50 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 "Every kernel is compared with the reference on tiny, odd and real inputs. The backbone is compared with the base model token by token. I also ran more than 5,000 random-shape kernel rounds with no kernel failure."
 
 **37. How do you know the hidden test will pass?**
-"I don't know for certain, and this is my biggest risk. On the dev set the 4060 Ti gets 98.25%, only 4 positions above the limit. A larger test of 1.25 million WikiText positions gave 98.4%, but it ran before my last change to the weight scales. If the hidden text is much harder than these, it could fail on an Ampere GPU. On the T4 the margin is larger, 99.0%, but I have no large test there."
-*Follow-up: what would you do to get margin?* "Keep the LM head, or a few sensitive matrices, in higher precision. It costs decode speed. I would measure that trade before choosing."
+"I don't know for certain. On the dev set the 4060 Ti gets 98.77%: 21 misses, and 34 are allowed. A test of the same code on 472,000 WikiText positions gave 98.5%, and three kinds of text gave 98.6 to 98.9%. If the hidden text is much harder than these, it could still fail. An exact version reaches only about 99.2%, because near ties flip with any rounding."
+*Follow-up: what would you do to get margin?* "I already choose each int8 scale for the least rounding error, which cut the misses from 30 to 21 at no cost in speed. The next step would be to keep a few sensitive matrices in higher precision, which costs decode speed."
 
 **38. What changes on an H100?**
-"Capability 9.0, so it takes the same path as my 4060 Ti: int8, bf16, 32-token chunks. The kernels compile for it, but I have not run them there. Much more bandwidth and many more SMs mean small kernels become limited by launch and start-up cost, so speedups could be lower. Block sizes and warp counts were tuned on a 4060 Ti and need re-tuning. int8 tensor-core behaviour through Triton on Hopper is something I must check."
+"Capability 9.0, so it takes the same path as my 4060 Ti: int8, bf16, 32-token chunks and the persistent kernel, with one block per SM. The kernels compile for it, but I have not run them there. Much more bandwidth and many more SMs mean small kernels become limited by launch and start-up cost, so speedups could be lower. Block sizes and warp counts were tuned on a 4060 Ti and need re-tuning. int8 tensor-core behaviour through Triton on Hopper is something I must check."
 
 **39. Did you specialize for the benchmark?**
 "No. Only the model's fixed sizes: 16 heads, 128, 6144, width 4. Batch and length are free. Nothing is cached between calls. But the launch settings were tuned by timing the benchmark shapes, which the rules allow."
 
 **40. What are the weaknesses of your work?**
-"Thin accuracy margin on Ampere. Weak gdn_prefill on the T4. Batch-1 decode well above its memory floor. Settings tuned on only two GPUs. The int8 path never tested on A100 or H100. And some numbers in my documents are from earlier runs."
+"Accuracy is about half a point above the limit on large tests. Weak gdn_prefill on the T4. One prompt of about 128 tokens gains only 2.9 times. The persistent kernel needs nvcc and falls back without it. Settings tuned on only two GPUs. The int8 path never tested on A100 or H100."
 
 **41. Did you use AI tools?**
 "Yes, heavily, to write and tune code. The rules allow and encourage it. I directed the work, ran the measurements on real GPUs, and I can explain the design and the trade-offs." Then offer to walk through gdn_prefill on a whiteboard. *Only claim what is true for you. Practise the whiteboard walk first.*
 
 **42. What here is original?**
-"The algorithm is the authors'. My implementation choices are the rewrite on raw inputs with a stored inverse, the fused kernels, the deferred state writes inside the graph, and the backbone. These use known ideas, and I don't claim they are new research."
+"The algorithm is the authors'. My implementation choices are the rewrite on raw inputs with a stored inverse, the fused kernels, the deferred state writes inside the graph, and the backbone. The scheme of the persistent batch-1 kernel is adapted from an MIT-licensed project, which I credit. These use known ideas, and I don't claim they are new research."
 
 **43. Show me a case where your intuition was wrong.**
 "I expected fusing the convolution into prefill to help. It was 2–3% slower. I expected my own decode GEMM to beat cuBLAS. It was the same."
 
-**44. Your one-page says 7.4 GiB peak. On which GPU?**
-"Not the T4; the T4 is near 13 GiB. That sentence should name the GPU." (See CODE_REVIEW.)
+### The persistent kernel (expect questions here)
+
+**44. How does one kernel run the whole model?**
+"One block per SM. Each block computes its share of the rows of every matrix, layer after layer. Eight warps compute, and a ninth only prefetches the next weights into L2."
+
+**45. How do blocks wait for each other without a barrier?**
+"Each activation is a 32-bit word: a step number in the upper half and the bf16 value in the lower half. The reader waits until the number is the expected one. They are written together, so it never sees a new number with an old value."
+*Follow-up: why not a normal barrier?* "Everyone would wait for the slowest block after each operation. Here a reader waits only for the words it needs."
+
+**46. Can it deadlock?**
+"All blocks must be resident at the same time, so I use one per SM and check that they fit. Every wait also has a two-second timeout. If it fires, that batch returns NaN and the next prefill switches to the Triton decode."
+
+**47. Did you write this kernel yourself?**
+"The scheme comes from SamuelReeder's megakernels project, under the MIT licence, and the file header lists what I adapted. The matrix loop, the recurrence with deferred writes, the attention part and the error handling were written for this project." *(See question 41 for the role of AI tools.)*
+
+**48. What if the scoring machine has no nvcc?**
+"The model prints a warning and uses the Triton decode. I tested that: it still passes, at 3.83 ms instead of 3.13 ms."
+
+**49. What does the L2 prefetch in the Triton kernels do? Can it break a result?**
+"The last programs of a product ask for the start of the next matrix to be loaded into L2, so memory works while small kernels run. It is only a hint and changes no value. I checked that the logits are bit-identical."
+
+**50. How did you choose the int8 scales?**
+"For each group of 64 weights I try 31 scales and keep the one with the least squared rounding error. A slightly smaller scale clips one large value but rounds the others more finely."
 
 ## Two-day study plan
 
