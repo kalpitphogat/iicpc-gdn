@@ -74,6 +74,8 @@ def build(spec):
                     if g: L[k] = QW(q(L[k], g).half(), None)
         if "head" in want: bb.head = QW(torch.cat([q(c, want["head"]).half() for c in W["embed_tokens.weight"].split(16384)]), None)
         return bb
+    if spec == "realmax":                                                      # scales from the largest weight only
+        import gdnk_quant as Q; k = Q.LEVELS; Q.LEVELS = (127.0,); bb = G.Backbone(W, dims); Q.LEVELS = k; return bb
     if spec == "real": return G.Backbone(W, dims)
     if spec == "realhs":                                                       # weight scales stored in fp16
         import gdnk_quant as Q; Q.SCALE_DT = torch.float16; bb = G.Backbone(W, dims); Q.SCALE_DT = torch.float32; return bb

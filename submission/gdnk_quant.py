@@ -15,6 +15,20 @@ CFG = dict(gemm=(128, 128, 4, 3), gemv=(32, 8, 2), gemv_head=(8, 4, 1), few=(16,
 SCALE_DT = torch.float16         # storage of the weight scales (as 4096 x scale, which keeps them in fp16's normal range)
 
 
+LEVELS = tuple(127.5 - 0.25 * i for i in range(31))     # candidates: the largest weight of a group maps to 120 ... 127.5
+
+
+def best_scale(g):
+    """Per group (last dimension), the scale with the least squared rounding error among max|w| / LEVELS."""
+    m = g.abs().amax(-1).clamp_min(1e-9)
+    best, err = m / 127, torch.full_like(m, float("inf"))
+    for v in LEVELS:
+        s = m / v
+        q = (g / s[..., None]).round_().clamp_(-127, 127).mul_(s[..., None]).sub_(g).square_().sum(-1)
+        best, err = torch.where(q < err, s, best), torch.minimum(q, err)
+    return best
+
+
 class QWeight:
     """[N, K] weight as int8 plus scales [N, K / GROUP]."""
 
@@ -25,8 +39,7 @@ class QWeight:
         self.s = torch.empty(self.N, self.K // GROUP, device=w.device, dtype=SCALE_DT)
         for i in range(0, self.N, 16384):                               # in slices, to keep the peak memory low
             g = w[i:i + 16384].float().view(-1, self.K // GROUP, GROUP)
-            s = g.abs().amax(-1).clamp_min(1e-9) / 127
-            self.s[i:i + 16384] = s * self.mul
+            self.s[i:i + 16384] = best_scale(g) * self.mul
             s = self.s[i:i + 16384].float() / self.mul                  # quantize with the scale as stored
             self.w[i:i + 16384] = (g / s[..., None]).round().clamp(-127, 127).view(-1, self.K).to(torch.int8)
 
