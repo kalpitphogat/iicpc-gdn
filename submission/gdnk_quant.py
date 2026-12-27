@@ -165,7 +165,7 @@ def _gemv_w8(x_ptr, w_ptr, sw_ptr, y_ptr, N, SM, K: tl.constexpr, G: tl.constexp
         x = tl.load(x_ptr + g * G + k).to(tl.float32)
         w = tl.load(w_ptr + n[:, None] * K + g * G + k[None, :], mask=mn[:, None], other=0).to(tl.float32)
         acc += tl.sum(w * x[None, :], axis=1) * tl.load(sw_ptr + n * (K // G) + g, mask=mn, other=0.0).to(tl.float32)
-    tl.store(y_ptr + n, (acc * SM).to(tl.bfloat16), mask=mn)
+    tl.store(y_ptr + n, (acc * SM).to(y_ptr.dtype.element_ty), mask=mn)
 
 
 def quantize(x):
@@ -178,7 +178,7 @@ def quantize(x):
 def matmul(x, W, small, nx=None):
     """x [M, K] (bf16, or Q8 when not small) times a QWeight -> [M, N] bf16. small: decode or last-token products."""
     M, N, K = x.shape[0], W.N, W.K
-    y = torch.empty(M, N, device=x.device, dtype=torch.bfloat16)
+    y = torch.empty(M, N, device=x.device, dtype=torch.bfloat16 if isinstance(x, Q8) else x.dtype)
     if not small:
         if not isinstance(x, Q8):
             x = quantize(x)

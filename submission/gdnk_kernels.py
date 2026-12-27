@@ -27,7 +27,7 @@ def _rmsnorm_kernel(x_ptr, z_ptr, w_ptr, y_ptr, N, eps, ZS, HH: tl.constexpr, BN
     w = tl.load(w_ptr + cols)
     r = tl.rsqrt(tl.sum(x * x, axis=1) / DD + eps)
     y = x * r[:, None] * w[None, :] * (z * tl.sigmoid(z))
-    tl.store(y_ptr + off, y.to(tl.bfloat16), mask=m)
+    tl.store(y_ptr + off, y.to(y_ptr.dtype.element_ty), mask=m)
 
 
 def gated_rmsnorm_strided(x, z, zs, weight, eps):
@@ -63,7 +63,7 @@ def _conv_prefill_kernel(x_ptr, w_ptr, y_ptr, st_ptr, T, XS, CC: tl.constexpr, K
         wv = tl.load(w_ptr + c * KK + j).to(tl.float32)
         acc += xv * wv[None, :]
     y = acc * tl.sigmoid(acc)
-    tl.store(y_ptr + b.to(tl.int64) * T * CC + t[:, None] * CC + c[None, :], y.to(tl.bfloat16), mask=t[:, None] < T)
+    tl.store(y_ptr + b.to(tl.int64) * T * CC + t[:, None] * CC + c[None, :], y.to(y_ptr.dtype.element_ty), mask=t[:, None] < T)
     if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy
         jj = tl.arange(0, KK)
         ts = T - KK + jj
@@ -89,7 +89,7 @@ def conv1d_prefill(x, weight):
 
 
 @triton.jit
-def _conv_decode_kernel(x_ptr, st_ptr, w_ptr, y_ptr, XS, CC: tl.constexpr, BC: tl.constexpr):
+def _conv_decode_kernel(x_ptr, st_ptr, w_ptr, y_ptr, XS, CC: tl.constexpr, BC: tl.constexpr, FP16: tl.constexpr = False):
     # A channel's four bf16 values are handled as one 64-bit word (oldest value in the low bits): the shift by one position
     # is a 16-bit right shift with x in the top bits, and state and weights take one load per channel instead of four.
     b = tl.program_id(1).to(tl.int64)
@@ -101,10 +101,14 @@ def _conv_decode_kernel(x_ptr, st_ptr, w_ptr, y_ptr, XS, CC: tl.constexpr, BC: t
     tl.store(st_ptr + b * CC + c, s)
     acc = tl.zeros((BC,), dtype=tl.float32)
     for j in tl.static_range(4):
-        sj = (((s >> (16 * j)) & 0xFFFF).to(tl.int32) << 16).to(tl.float32, bitcast=True)      # bf16 bits -> fp32
-        wj = (((w >> (16 * j)) & 0xFFFF).to(tl.int32) << 16).to(tl.float32, bitcast=True)
+        if FP16:
+            sj = (s >> (16 * j)).to(tl.int16).to(tl.float16, bitcast=True).to(tl.float32)
+            wj = (w >> (16 * j)).to(tl.int16).to(tl.float16, bitcast=True).to(tl.float32)
+        else:                                                                                  # bf16 bits -> fp32
+            sj = (((s >> (16 * j)) & 0xFFFF).to(tl.int32) << 16).to(tl.float32, bitcast=True)
+            wj = (((w >> (16 * j)) & 0xFFFF).to(tl.int32) << 16).to(tl.float32, bitcast=True)
         acc += sj * wj
-    tl.store(y_ptr + b * CC + c, (acc * tl.sigmoid(acc)).to(tl.bfloat16))
+    tl.store(y_ptr + b * CC + c, (acc * tl.sigmoid(acc)).to(y_ptr.dtype.element_ty))
 
 
 def conv1d_decode_strided(x, xs, B, conv_state, weight):
@@ -114,7 +118,7 @@ def conv1d_decode_strided(x, xs, B, conv_state, weight):
     small = (1024, 4) if torch.cuda.get_device_capability(x.device) >= (8, 0) else (256, 4) if B < 8 else (512, 4)
     BC, nw = SLOT_CFG["conv_decode"] or (small if B < 128 else (512, 2))
     _conv_decode_kernel[(CC // BC, B)](x.view(torch.int16), conv_state.view(torch.int64), weight.view(torch.int64), y, xs,
-                                       CC=CC, BC=BC, num_warps=nw)
+                                       CC=CC, BC=BC, FP16=x.dtype == torch.float16, num_warps=nw)
     return y
 
 
@@ -151,7 +155,7 @@ def _gdn_decode_kernel(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr, s_ptr, o_ptr, A
     S = S + k[:, None] * delta[None, :]
     tl.store(sptr, S)
     o = tl.sum(S * q[:, None], axis=0)
-    tl.store(o_ptr + bh * DD + vd, o.to(tl.bfloat16))
+    tl.store(o_ptr + bh * DD + vd, o.to(o_ptr.dtype.element_ty))
 
 
 def gdn_decode_strided(qkv, a, b, ab_stride, A_log, dt_bias, state):

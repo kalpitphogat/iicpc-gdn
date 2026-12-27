@@ -3,7 +3,8 @@
 Prefill runs eagerly. Decode for one (batch, max_len) shape is recorded once as a CUDA graph over fixed buffers
 (token ids, conv/ssm states, KV cache, a device-side position counter) and replayed for every later step, so the
 245 kernel launches of a decode step cost one graph launch (at batch 1: gdnk_mega.py, a single kernel). Attention reads the current length from the device
-counter, so the same graph serves every step. Rounding to bf16 happens at the same points as in the base model.
+counter, so the same graph serves every step. Rounding to bf16 (fp16 on GPUs without
+bf16 tensor cores) happens at the same points as in the base model.
 """
 import torch
 import torch.nn.functional as F
@@ -25,11 +26,11 @@ def _add_rmsnorm_kernel(h_ptr, d_ptr, w_ptr, x_ptr, eps, HD: tl.constexpr, HAS_D
     c = tl.arange(0, HD)
     h = tl.load(h_ptr + row * HD + c)
     if HAS_D:
-        h = (h.to(tl.float32) + tl.load(d_ptr + row * HD + c).to(tl.float32)).to(tl.bfloat16)
+        h = (h.to(tl.float32) + tl.load(d_ptr + row * HD + c).to(tl.float32)).to(x_ptr.dtype.element_ty)
         tl.store(h_ptr + row * HD + c, h)
     hf = h.to(tl.float32)
     r = tl.rsqrt(tl.sum(hf * hf, axis=0) / HD + eps)
-    tl.store(x_ptr + row * HD + c, (hf * r * tl.load(w_ptr + c)).to(tl.bfloat16))
+    tl.store(x_ptr + row * HD + c, (hf * r * tl.load(w_ptr + c)).to(x_ptr.dtype.element_ty))
 
 
 @triton.jit
@@ -67,8 +68,8 @@ def _silu_mul_kernel(gu_ptr, y_ptr, I: tl.constexpr, BI: tl.constexpr):
     c = tl.program_id(1) * BI + tl.arange(0, BI)
     g = tl.load(gu_ptr + row * 2 * I + c).to(tl.float32)
     u = tl.load(gu_ptr + row * 2 * I + I + c).to(tl.float32)
-    s = (g * tl.sigmoid(g)).to(tl.bfloat16).to(tl.float32)
-    tl.store(y_ptr + row * I + c, (s * u).to(tl.bfloat16))
+    s = (g * tl.sigmoid(g)).to(y_ptr.dtype.element_ty).to(tl.float32)
+    tl.store(y_ptr + row * I + c, (s * u).to(y_ptr.dtype.element_ty))
 
 
 @triton.jit
@@ -121,8 +122,8 @@ def _attn_prep_kernel(p_ptr, PS, qw_ptr, kw_ptr, invf_ptr, pos_ptr, q_ptr, kc_pt
     HALF: tl.constexpr = RD // 2
     pd = tl.where(d < HALF, d + HALF, tl.where(d < RD, d - HALF, d))          # rotate_half partner
     ang = pos.to(tl.float32) * tl.load(invf_ptr + d % HALF)
-    cs = tl.cos(ang).to(tl.bfloat16).to(tl.float32)
-    sn = tl.sin(ang).to(tl.bfloat16).to(tl.float32)
+    cs = tl.cos(ang).to(q_ptr.dtype.element_ty).to(tl.float32)
+    sn = tl.sin(ang).to(q_ptr.dtype.element_ty).to(tl.float32)
     is_q = j < NH
     kv = j - NH
     row = p_ptr + m.to(tl.int64) * PS
@@ -132,12 +133,12 @@ def _attn_prep_kernel(p_ptr, PS, qw_ptr, kw_ptr, invf_ptr, pos_ptr, q_ptr, kc_pt
     w = tl.where(is_q, tl.load(qw_ptr + d), tl.load(kw_ptr + d))
     wp = tl.where(is_q, tl.load(qw_ptr + pd), tl.load(kw_ptr + pd))
     r = tl.rsqrt(tl.sum(x * x, axis=0) / HD + eps)
-    xn = (x * r * w).to(tl.bfloat16).to(tl.float32)
-    xpn = (xp * r * wp).to(tl.bfloat16).to(tl.float32)
+    xn = (x * r * w).to(q_ptr.dtype.element_ty).to(tl.float32)
+    xpn = (xp * r * wp).to(q_ptr.dtype.element_ty).to(tl.float32)
     rot = tl.where(d < HALF, -xpn, xpn)
-    t1 = (xn * cs).to(tl.bfloat16).to(tl.float32)
-    t2 = (rot * sn).to(tl.bfloat16).to(tl.float32)
-    y = tl.where(d < RD, (t1 + t2).to(tl.bfloat16), xn.to(tl.bfloat16))
+    t1 = (xn * cs).to(q_ptr.dtype.element_ty).to(tl.float32)
+    t2 = (rot * sn).to(q_ptr.dtype.element_ty).to(tl.float32)
+    y = tl.where(d < RD, (t1 + t2).to(q_ptr.dtype.element_ty), xn.to(q_ptr.dtype.element_ty))
     if is_q:
         tl.store(q_ptr + (m.to(tl.int64) * NH + j) * HD + d, y)
     else:
@@ -178,7 +179,7 @@ def _attn_decode_split(q_ptr, kc_ptr, vc_ptr, pos_ptr, pm_ptr, pl_ptr, pa_ptr, M
         p = tl.exp(sc - m_new[:, None])
         alpha = tl.exp(m_i - m_new)
         v = tl.load(vc_ptr + base + n[:, None] * HD + d[None, :], mask=mk[:, None], other=0.0)
-        acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
+        acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
         l_i = l_i * alpha + tl.sum(p, axis=1)
         m_i = m_new
     pb = ((b * NKV + kv) * NS + sp) * G + g
@@ -207,10 +208,10 @@ def _attn_decode_merge(pm_ptr, pl_ptr, pa_ptr, p_ptr, PS, o_ptr, NS,
         wgt = tl.exp(tl.load(pm_ptr + pb) - M)                          # 0 for empty splits (max = -inf)
         l += wgt * tl.load(pl_ptr + pb)
         acc += wgt * tl.load(pa_ptr + pb.to(tl.int64) * HD + d)
-    out = (acc / l).to(tl.bfloat16).to(tl.float32)
+    out = (acc / l).to(o_ptr.dtype.element_ty).to(tl.float32)
     gate = tl.load(p_ptr + b.to(tl.int64) * PS + h * 2 * HD + HD + d).to(tl.float32)
-    sg = tl.sigmoid(gate).to(tl.bfloat16).to(tl.float32)
-    tl.store(o_ptr + (b * NH + h) * HD + d, (out * sg).to(tl.bfloat16))
+    sg = tl.sigmoid(gate).to(o_ptr.dtype.element_ty).to(tl.float32)
+    tl.store(o_ptr + (b * NH + h) * HD + d, (out * sg).to(o_ptr.dtype.element_ty))
 
 
 ATTN_CH = 64          # keys per split in decode attention
@@ -219,7 +220,8 @@ ATTN_CH = 64          # keys per split in decode attention
 # ============================================================================ the backbone
 
 # GEMMs and prefill attention run in fp16 on GPUs without bf16 tensor cores (compute capability < 8.0, e.g. the T4):
-# there cuBLAS bf16 GEMMs and SDPA fall back to slow paths, while fp16 has tensor cores. Results return to bf16.
+# there cuBLAS bf16 GEMMs and SDPA fall back to slow paths, while fp16 has tensor cores. All activations, the conv states and
+# the KV cache are then fp16 as well (Backbone.dt), so nothing is converted between two kernels.
 def _use_fp16(dev):
     return torch.cuda.get_device_capability(dev) < (8, 0)
 
@@ -248,11 +250,11 @@ class _State:
     def __init__(self, bb, B, ML):
         d, dev = bb.d, bb.device
         self.B, self.ML = B, ML
-        self.conv = {i: torch.zeros(B, d.conv_dim, d.conv_k, device=dev, dtype=torch.bfloat16) for i in d.gdn_layers}
+        self.conv = {i: torch.zeros(B, d.conv_dim, d.conv_k, device=dev, dtype=bb.dt) for i in d.gdn_layers}
         # Recurrent states: a third of what a large batch reads per step, so they are kept in fp16 there (fp32 at batch 1).
         sdt = torch.float32 if B == 1 else STATE_DT
         self.ssm = {i: torch.zeros(B, H, D, D, device=dev, dtype=sdt) for i in d.gdn_layers}
-        self.kc = {i: torch.zeros(B, d.n_kv_heads, ML, d.head_dim, device=dev, dtype=torch.bfloat16) for i in d.attn_layers}
+        self.kc = {i: torch.zeros(B, d.n_kv_heads, ML, d.head_dim, device=dev, dtype=bb.dt) for i in d.attn_layers}
         self.vc = {i: torch.zeros_like(self.kc[i]) for i in d.attn_layers}
         self.pos = torch.zeros(1, device=dev, dtype=torch.int32)       # position of the next token
         G = d.n_heads // d.n_kv_heads
@@ -316,12 +318,16 @@ class Backbone:
         self.z_off, self.b_off, self.a_off = C, C + H * D, C + H * D + H
         self.head = self.embed                                          # tied LM head
         self.fp16 = _use_fp16(self.device)
+        self.dt = torch.float16 if self.fp16 else torch.bfloat16        # type of the activations
         if self.fp16:
             for L in self.layers:
                 for k in ("proj", "gu", "down", "out", "o"):
                     if k in L:
                         L[k] = DualWeight(L[k])
+                if L["gdn"]:
+                    L["conv_w"] = L["conv_w"].half()
             self.head = DualWeight(self.embed)
+            self.embed = self.head.h
         else:
             for L in self.layers:
                 for k in ("proj", "gu", "down", "out", "o"):
@@ -374,10 +380,9 @@ class Backbone:
         else:
             qh = q.view(B, T, NH, HD).transpose(1, 2)
             K, V = st.kc[i][:, :, :T], st.vc[i][:, :, :T]
-            if self.fp16:
-                qh, K, V = qh.half(), K.half(), V.half()
-            out = F.scaled_dot_product_attention(qh, K, V, is_causal=True, enable_gqa=True, scale=HD ** -0.5)
-            out = out.to(proj.dtype)
+            if self.fp16:                                               # no flash attention there, and the memory-efficient
+                K, V = (t.repeat_interleave(NH // NKV, dim=1) for t in (K, V))      # kernel needs as many K, V heads as q heads
+            out = F.scaled_dot_product_attention(qh, K, V, is_causal=True, enable_gqa=not self.fp16, scale=HD ** -0.5)
             gate = proj[:, :NH * 2 * HD].unflatten(1, (NH, 2 * HD))[:, :, HD:]
             o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).reshape(M, NH * HD)
         return mm(o, L["o"], st.small)

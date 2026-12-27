@@ -44,7 +44,7 @@ def _gdn_decode_lazy(y_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr, s_ptr, kh_ptr, dh_p
     Sk = tl.sum(S * k[:, None], axis=0) + tl.sum(tl.sum(Kh * k[None, :], axis=1)[:, None] * Dh, axis=0)
     dl = (v - Sk) * beta
     o = tl.sum(S * q[:, None], axis=0) + tl.sum(tl.sum(Kh * q[None, :], axis=1)[:, None] * Dh, axis=0) + tl.sum(k * q, axis=0) * dl
-    tl.store(o_ptr + bh * DD + vd, o.to(tl.bfloat16))
+    tl.store(o_ptr + bh * DD + vd, o.to(o_ptr.dtype.element_ty))
     if FLUSH:
         S = S + tl.dot(tl.trans(Kh), Dh, input_precision="ieee") + k[:, None] * dl[None, :]
         tl.store(sp, S.to(s_ptr.dtype.element_ty))

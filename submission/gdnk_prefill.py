@@ -108,7 +108,7 @@ def _wy_scan(qkv_ptr, t_ptr, at_ptr, f_ptr, cd_ptr, o_ptr, s_ptr, T, NC,
         vn = tl.dot(Ti, x.to(Ti.dtype))
         o = tl.dot(q, Sd) * tl.load(fb)[:, None] + tl.dot(at, vn.to(at.dtype))
         S = S * tl.load(cd_ptr + c) + tl.dot(tl.trans(k), (vn * tl.load(fb + 3 * BT)[:, None]).to(DT))
-        tl.store(o_ptr + ((bi * T + t[:, None]).to(tl.int64) * HH + h) * DD + vd[None, :], o.to(tl.bfloat16), mask=tm)
+        tl.store(o_ptr + ((bi * T + t[:, None]).to(tl.int64) * HH + h) * DD + vd[None, :], o.to(o_ptr.dtype.element_ty), mask=tm)
     tl.store(s_ptr + bh.to(tl.int64) * DD * DD + d[:, None] * DD + vd[None, :], S.to(s_ptr.dtype.element_ty))
 
 
@@ -116,10 +116,12 @@ CFG = {True: dict(BT=32, BV=32, pw=2, sw=4, ss=3),       # Ampere and newer (swe
        False: dict(BT=16, BV=16, pw=4, sw=4, ss=1)}      # older GPUs (swept on a Tesla T4)
 
 
-def gdn_prefill_wy(qkv, a, b, ab_stride, A_log, dt_bias, S, mat=torch.bfloat16, dt=tl.bfloat16, cfg=None):
+def gdn_prefill_wy(qkv, a, b, ab_stride, A_log, dt_bias, S, mat=None, dt=None, cfg=None):
     """qkv [B, T, C] bf16 contiguous; a, b: B*T rows of stride ab_stride. Writes the final state into S, returns o.
-    mat: storage type of T and attn; dt: operand type of the products with the state (bf16, or fp32 for TF32)."""
-    c = {**CFG[torch.cuda.get_device_capability(qkv.device) >= (8, 0)], **(cfg or {})}
+    mat: storage type of T and attn; dt: operand type of the products with the state. Both are bf16, or fp16 on GPUs without bf16 tensor cores."""
+    new = torch.cuda.get_device_capability(qkv.device) >= (8, 0)
+    c = {**CFG[new], **(cfg or {})}
+    mat, dt = mat or (torch.bfloat16 if new else torch.float16), dt or (tl.bfloat16 if new else tl.float16)
     B, T, _ = qkv.shape
     BT, dev = c["BT"], qkv.device
     NC = triton.cdiv(T, BT)
