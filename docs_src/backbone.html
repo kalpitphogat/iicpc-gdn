@@ -1,5 +1,5 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><style>body{font-size:8.7pt;line-height:1.28} h2{margin:6px 0 2px 0;font-size:10pt} li{margin:0} th,td{padding:1px 6px}</style><title>backbone</title></head><body>
-<h1>Backbone: int8 weights, fused kernels and a CUDA-graph decode step</h1>
+<h1>Backbone: int8 weights, fused kernels and a persistent decode kernel</h1>
 <div class="sub">IICPC Winter AI Hackathon 2026, GPU track (Gated DeltaNet Kernel Challenge) &middot; Kalpit</div>
 
 <h2>What it computes</h2>
@@ -7,9 +7,9 @@
 
 <h2>int8 matrix products</h2>
 <ul>
-<li>Each weight row is stored as int8 with one scale per group of 64 columns. Projections that share an input are merged first (<code>qkv|z|b|a</code>, <code>gate|up</code>, <code>q|k|v</code>), so there are 4 products per layer instead of 7&ndash;8.</li>
+<li>Each weight row is stored as int8 with one scale per group of 64 columns, chosen among 31 candidates for the least rounding error. Projections that share an input are merged first (<code>qkv|z|b|a</code>, <code>gate|up</code>, <code>q|k|v</code>), so there are 4 products per layer instead of 7&ndash;8.</li>
 <li><b>Prefill:</b> activations are int8 too (one scale per token and group). Int8 tensor-core dots accumulate each group in int32, then in fp32. The kernels that produce the activations (norm, silu&middot;up) write them as int8 directly.</li>
-<li><b>Decode:</b> activations stay bf16. An int8 value is exact in bf16, so only the weights are approximated. A step reads about half the bytes, and batch 1 has its own matrix-vector kernel.</li>
+<li><b>Decode:</b> activations stay bf16. An int8 value is exact in bf16, so only the weights are approximated. A step reads about half the bytes, and batch 1 has its own kernel (below).</li>
 <li><b>GPUs without bf16 tensor cores (T4):</b> fp16 weights with cuBLAS for prefill and batched decode, int8 for batch-1 decode.</li>
 </ul>
 
@@ -21,11 +21,14 @@
 <li><b>Deferred state writes:</b> a decode step needs only <code>S<sup>T</sup>k</code> and <code>S<sup>T</sup>q</code>. Seven steps out of eight read the fp32 state and append their rank-one update to a small history; the eighth writes the state back. The arithmetic is the same, with about half the state traffic.</li>
 </ul>
 
+<h2>Batch-1 decode in one kernel (compute capability &ge; 8.0)</h2>
+<p>With 245 launches per step, memory idles at every kernel boundary. A single CUDA C++ kernel therefore runs the whole step, 24 layers and LM head, with one block per SM. Activations pass between blocks as 32-bit words that hold the bf16 value and a step number: a reader waits until the number is right, so no grid-wide barrier is needed. One warp per block prefetches the next weights into L2 meanwhile. Every wait has a timeout. When the model is loaded, the kernel is compared with the Triton decode on a few steps; without <code>nvcc</code>, or if the check fails, the Triton decode is used.</p>
+
 <h2>Decode as a CUDA graph</h2>
-<p>Token ids, states, KV cache and a position counter live in fixed GPU buffers. After one eager step, the whole step is recorded twice, with and without the state write-back, and every later step replays one graph (245 kernels; the baseline step launches 1,861). A new prefill of the same shape reuses the graphs. Prefills run in groups of at most 16,384 tokens, which bounds memory: 64 &times; 4096 peaks at 7.4 GiB in our test, including the base model's weights.</p>
+<p>Token ids, states, KV cache and a position counter live in fixed GPU buffers. After one eager step, the whole step is recorded twice, with and without the state write-back, and every later step replays one graph (1 kernel at batch 1, 245 in the Triton decode; the baseline step launches 1,861). A new prefill of the same shape reuses the graphs. Prefills run in groups of at most 16,384 tokens, which bounds memory: 64 &times; 4096 peaks at 7.4 GiB on the RTX 4060 Ti and 13.7 GiB on the T4, including the base model's weights.</p>
 
 <h2>Correctness</h2>
-<p>Development set: top-1 agreement {{top1:u}} (RTX 4060 Ti) and {{top1:t}} (T4), limit 98%; mean KL {{kl:u}} and {{kl:t}}, limit 1e-2. On 1.25 million positions of WikiText with random batch shapes, the RTX 4060 Ti version agrees on 98.4%.</p>
+<p>Development set: top-1 agreement {{top1:u}} (RTX 4060 Ti) and {{top1:t}} (T4), limit 98%; mean KL {{kl:u}} and {{kl:t}}, limit 1e-2. On @FUZZN@ positions of WikiText with random batch shapes, the RTX 4060 Ti version agrees on @FUZZP@.</p>
 
 <h2>Measured end-to-end speedups (organizers' evaluate.py)</h2>
 {{e2e}}
@@ -34,5 +37,5 @@
 <p>Batch-1 decode is limited by reading the weights from memory. In prefill, the int8 products take about half of the time.</p>
 
 <h2>Existing code used</h2>
-<p>PyTorch: SDPA, CUDA graphs, embedding lookup, and cuBLAS on the T4. Group-wise int8 quantization is a standard method. All kernels, the deferred state writes and the graph design are our own Triton and Python code.</p>
+<p>PyTorch: SDPA, CUDA graphs, embedding lookup, and cuBLAS on the T4. Group-wise int8 quantization is a standard method. The batch-1 kernel adapts the scheme of SamuelReeder/megakernels (MIT): one block per SM, a prefetch warp, and step numbers stored with the data; the file header lists the adapted parts. The rest is our own code.</p>
 </body></html>

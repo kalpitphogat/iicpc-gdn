@@ -12,7 +12,7 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li><b>1. Preparation:</b> one program per (chunk, head), all in parallel, 2 warps. It computes the norms, g, &beta;, gc, <code>attn = (q k<sup>T</sup>)&#8857;decay</code> and L, then inverts I + L: its 16&times;16 diagonal blocks are inverted together by row substitution in fp32 registers, and the rest follows by a short exact recursion, because the off-diagonal part is nilpotent. Per chunk and head it writes T and attn, plus four numbers per token.</li>
+<li><b>1. Preparation:</b> one program per (chunk, head), all in parallel, 2 warps (4 on older GPUs). It computes the norms, g, &beta;, gc, <code>attn = (q k<sup>T</sup>)&#8857;decay</code> and L, then inverts I + L: its 16&times;16 diagonal blocks are inverted together by row substitution in fp32 registers, and the rest follows by a short exact recursion, because the off-diagonal part is nilpotent. Per chunk and head it writes T and attn, plus four numbers per token; one more matrix of the same size is scratch space for the inversion.</li>
 <li><b>2. Scan:</b> one program per (32 value columns, head), 4 warps, in order over the chunks. It reads q, k and v straight from the input, applies the four formulas above with its 128&times;32 state slice in registers, and writes o directly.</li>
 <li>Chunks have 32 tokens (16 on GPUs older than Ampere, with 16 value columns and 4 warps).</li>
 </ul>

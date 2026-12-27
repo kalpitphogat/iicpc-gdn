@@ -26,7 +26,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <div class="s">
 <div style="margin-top:30mm">
 <h1 style="font-size:40pt">Making Qwen3.5-0.8B fast</h1>
-<p style="font-size:21pt" class="muted">Gated DeltaNet Kernel Challenge: five Triton kernels and a fused CUDA-graph backbone</p>
+<p style="font-size:21pt" class="muted">Gated DeltaNet Kernel Challenge: five Triton kernels and a backbone with a persistent decode kernel</p>
 <p style="font-size:17pt;margin-top:16mm">Kalpit &middot; IICPC Winter AI Hackathon 2026 &middot; GPU Inference Optimisation track</p>
 </div>
 <div class="foot"><span>Measured with the organizers' evaluate.py on an NVIDIA RTX 4060 Ti 16 GB and a Tesla T4 (Kaggle)</span><span>1</span></div>
@@ -44,9 +44,9 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <ul><li>The baseline is the paper written directly in PyTorch: fp32, unfused, and 1,861 kernel launches per decode step.</li>
 <li><b>Kernels:</b> fuse each one into a single pass, keep the math in fp32 registers, and touch memory once.</li>
 <li><b>gdn_prefill:</b> the only compute-heavy kernel. The chunked WY form maps onto tensor cores.</li>
-<li><b>Backbone:</b> int8 weights, merged products, fused norms and activations, and decode replayed as a CUDA graph.</li></ul></div>
+<li><b>Backbone:</b> int8 weights, merged products, fused norms and activations, and a batch-1 decode step in one kernel.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Guiding rule</b></p><p>Measure the floor first: bytes moved &divide; bandwidth, and FLOPs &divide; tensor-core peak. Then close the gap to it.</p>
-<p>Our three large memory-bound kernels now run at 85&ndash;90% of the memory-bandwidth floor.</p></div></div>
+<p>Our three large memory-bound kernels now run at 84&ndash;89% of the memory-bandwidth floor.</p></div></div>
 <div class="foot"><span></span><span>3</span></div></div>
 
 <div class="s"><h2>gdn_prefill: the chunked rule on raw inputs</h2>
@@ -60,37 +60,39 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 
 <div class="s"><h2>The memory-bound kernels</h2>
 <table><tr><th>kernel</th><th>design</th><th>largest shape</th><th>vs DRAM floor</th></tr>
-<tr><td>conv1d_prefill</td><td>32&times;128 tiles, 4 shifted cached loads, state copied in the same pass</td><td>1.65 ms (floor 1.40)</td><td>85%</td></tr>
+<tr><td>conv1d_prefill</td><td>32&times;128 tiles, 4 shifted cached loads, state copied in the same pass</td><td>{{ms:u:conv1d_prefill:2}} ms (floor 1.40)</td><td>84%</td></tr>
 <tr><td>gdn_decode</td><td>128&times;BV state slice per program, fused rank-1 update, in place</td><td>2.10 ms (floor 1.86)</td><td>89%</td></tr>
-<tr><td>gated_rmsnorm</td><td>small row tiles, a single pass</td><td>{{ms:u:gated_rmsnorm:3}} ms (floor 0.70)</td><td>about 90%</td></tr>
-<tr><td>conv1d_decode</td><td>[256, 4] state tile, shift by reading j+1</td><td>launch-bound (4 &micro;s)</td><td>&ndash;</td></tr></table>
+<tr><td>gated_rmsnorm</td><td>small row tiles, a single pass</td><td>{{ms:u:gated_rmsnorm:3}} ms (floor 0.70)</td><td>86%</td></tr>
+<tr><td>conv1d_decode</td><td>[256, 4] state tile, shift by reading j+1</td><td>launch-bound at B = 1 (4 &micro;s)</td><td>&ndash;</td></tr></table>
 <ul style="margin-top:6mm"><li>All math is fp32 in registers with one rounding to bf16. Conv states are bit-exact copies.</li>
 <li><b>Strided variants:</b> every kernel can read straight from the fused projection output, so the backbone needs no slicing copies.</li></ul>
 <div class="foot"><span>Floor = bytes moved &divide; 288 GB/s (RTX 4060 Ti)</span><span>5</span></div></div>
 
 <div class="s"><h2>Backbone: read less, launch less</h2>
 <div class="cols"><div>
-<ul><li><b>int8 weights,</b> one scale per 64 columns: about half the bytes per decode step.</li>
-<li><b>int8 activations in prefill only,</b> on int8 tensor cores: nearly twice cuBLAS bf16 speed in our tests.</li>
+<ul><li><b>int8 weights,</b> one scale per 64 columns, chosen for the least rounding error: about half the bytes per decode step.</li>
+<li><b>int8 activations in prefill only,</b> on int8 tensor cores.</li>
 <li><b>Merged projections:</b> 4 products per layer instead of 7&ndash;8.</li>
 <li><b>Fused kernels:</b> add + norm, silu&middot;up, and attention prep.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Decode</b></p>
-<ul><li>Recorded as a CUDA graph: 245 kernels, one launch call. The baseline step launches 1,861 kernels.</li>
+<ul><li><b>Batch 1: one persistent CUDA kernel</b> for all 24 layers and the LM head, one block per SM. Blocks wait for each other's data instead of ending, while a prefetch warp keeps memory busy.</li>
+<li><b>Larger batches:</b> 245 Triton kernels, replayed as a CUDA graph. The baseline launches 1,861.</li>
 <li><b>Deferred state writes:</b> the large recurrent state is read every step but written back only every 8th. Same arithmetic, about half the traffic.</li></ul></div></div>
 <div class="foot"><span>Prefill runs in groups of at most 16k tokens, so memory stays bounded up to 64 &times; 4096</span><span>6</span></div></div>
 
 <div class="s"><h2>End-to-end results</h2>
 {{e2e}}
-<ul style="margin-top:6mm"><li><b>Batch-1 decode</b> is limited by reading the weights from memory.</li>
+<ul style="margin-top:6mm"><li><b>Batch-1 decode</b> is limited by reading the weights from memory. Going from 245 kernels to one cut the step from 3.83 to {{e2ems:u:2}} ms on the RTX 4060 Ti.</li>
 <li><b>T4:</b> no bf16 tensor cores, so prefill and batched decode use fp16 there, and batch-1 decode uses int8.</li></ul>
 <div class="foot"><span></span><span>7</span></div></div>
 
 <div class="s"><h2>How we checked correctness</h2>
-<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured 1.25 million positions of WikiText with random batch shapes: 98.4% top-1 on the RTX 4060 Ti.</li>
-<li><b>Several kinds of text,</b> about 34,000 positions each: the organizers' sample text 98.5%, WikiText 98.5%, source code 98.9%.</li>
+<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured @FUZZN@ positions of WikiText with random batch shapes: @FUZZP@ top-1 on the RTX 4060 Ti.</li>
+<li><b>Several kinds of text,</b> about 24,600 positions each: the organizers' sample text 98.6%, WikiText 98.7%, source code 99.0%.</li>
 <li><b>Random shapes:</b> more than 5,000 rounds over all five kernels against the reference, with no failure.</li>
 <li><b>Size limits:</b> 256 decode steps from a 1-token prompt, and batch 64 &times; 4096 tokens.</li>
-<li><b>What we rejected:</b> int8 activations in decode (97.6% top-1), one scale per whole row, and fusing the convolution into gdn_prefill (slower).</li>
+<li><b>Fallback:</b> the persistent kernel is compared with the Triton decode at load time, and every wait has a timeout. If anything fails, the Triton decode is used.</li>
+<li><b>What we rejected:</b> int8 activations in decode, one scale per whole row, and fusing the convolution into gdn_prefill (slower).</li>
 <li><b>Rules:</b> no global flags changed, no cached results, no special-casing of inputs.</li></ul>
 <div class="foot"><span></span><span>8</span></div></div>
 
@@ -102,6 +104,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <div class="box"><p style="margin-top:0"><b>Used, with credit</b></p>
 <ul><li>The chunkwise WY algorithm: Yang, Kautz and Hatamizadeh (ICLR 2025).</li>
 <li>Group-wise int8 quantization: a standard method.</li>
+<li>SamuelReeder/megakernels (MIT): the scheme of the persistent decode kernel.</li>
 <li>flash-linear-attention: used only as a speed reference.</li>
 <li>conv1d_decode approach: the handout's Triton example.</li>
 <li>PyTorch: cuBLAS GEMMs, SDPA flash attention (prefill) and CUDA graphs. Triton.</li></ul></div></div>

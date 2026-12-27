@@ -19,6 +19,7 @@ def field(m):
     d = D[a[1]]
     if a[0] == "k": return x(d["kernels"][a[2]]["speedup"], 1)                                    # k:u:gdn_prefill
     if a[0] == "ms": return f"{d['kernels'][a[2]]['timing'][int(a[3])]['submission_ms']:.2f}"           # ms:u:gdn_prefill:2
+    if a[0] == "e2ems": return f"{d['e2e']['timing'][int(a[2])]['submission_ms']:.2f}"
     if a[0] == "err": return f"{max(q['rel_l2'] for c in d['kernels'][a[2]]['correctness'] for q in c['metrics'] if q['index'] == int(a[3])):.1e}"
     if a[0] == "E": return x(d["e2e"]["speedup"])
     if a[0] == "s": return x(d["e2e"]["timing"][int(a[2])]["speedup"], 1)

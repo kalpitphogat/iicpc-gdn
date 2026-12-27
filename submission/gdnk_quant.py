@@ -1,4 +1,4 @@
-"""int8 weight quantization for the backbone's matrix products (compute capability >= 8.0).
+"""int8 weight quantization for the backbone's matrix products (on GPUs before 8.0, only for batch-1 decode).
 
 Weights: symmetric int8 with one fp16 scale per output row and group of 64 input columns. Prefill also quantizes the
 activations to int8 (one scale per token and group of 64) and runs int8 tensor-core dots with int32 accumulation per

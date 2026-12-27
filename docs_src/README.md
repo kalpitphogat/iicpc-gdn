@@ -2,12 +2,16 @@
 
 Kalpit · IICPC Winter AI Hackathon 2026 · GPU Inference Optimisation track
 
-Five Triton kernels for the Gated DeltaNet slots, and a backbone with int8 weights that runs decode as a CUDA graph.
+Five Triton kernels for the Gated DeltaNet slots, and a backbone with int8 weights that runs a batch-1 decode step as one
+persistent CUDA kernel.
 
 ## Requirements
 - Linux with an NVIDIA GPU. Tested on an RTX 4060 Ti and a Tesla T4.
 - PyTorch 2.11 with CUDA and Triton 3.6 (the tested versions; Triton comes with PyTorch), `safetensors`, `huggingface_hub`.
-- There is nothing to compile: Triton builds the kernels on first use. `nvcc` is not needed.
+- `nvcc` for the batch-1 decode kernel (compute capability 8.0 and newer), found as the handout does: `GDN_NVCC`, `PATH`, or
+  `/usr/local/cuda/bin`. It is compiled on first use. **Without `nvcc` everything still runs**, with a slower Triton decode at batch 1
+  and a warning. Tested with nvcc 13.2; it must match the driver.
+- All other kernels are built by Triton on first use.
 
 ## Run
 From a clean checkout:
@@ -25,6 +29,7 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 | `submission/solution.py` | entry point: the five kernels and `Backbone` |
 | `submission/gdnk_kernels.py`, `gdnk_prefill.py` | the five slot kernels, with strided variants for the backbone |
 | `submission/gdnk_backbone.py`, `gdnk_quant.py`, `gdnk_lazy.py` | the backbone: model, int8 products, deferred state writes |
+| `submission/gdnk_mega.cu`, `gdnk_mega.py` | batch-1 decode in one persistent CUDA kernel, and its launcher |
 | `submission/docs/` | one-page description of each kernel and of the backbone |
 | `presentation/presentation.pdf` | final presentation |
 
@@ -43,6 +48,8 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 - **Gated DeltaNet and its chunkwise algorithm:** Yang, Kautz and Hatamizadeh, *Gated Delta Networks: Improving Mamba2
   with Delta Rule*, ICLR 2025 (arXiv 2412.06464).
 - **flash-linear-attention:** a speed reference during development. No code was copied.
+- **SamuelReeder/megakernels** (MIT licence, github.com/SamuelReeder/megakernels): `gdnk_mega.cu` adapts its scheme of one
+  persistent kernel per decode step. The licence and the list of adapted parts are in the file header.
 - **Group-wise int8 quantization** is a standard published technique; the implementation is our own.
 - **The organizers' handout:** the baseline, the evaluator, and the approach of its Triton `conv1d_decode` example.
 - **PyTorch** (cuBLAS matrix products, scaled dot-product attention, CUDA graphs) and **Triton**.

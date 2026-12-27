@@ -2,7 +2,7 @@
 
 Prefill runs eagerly. Decode for one (batch, max_len) shape is recorded once as a CUDA graph over fixed buffers
 (token ids, conv/ssm states, KV cache, a device-side position counter) and replayed for every later step, so the
-244 kernel launches of a decode step cost one graph launch. Attention reads the current length from the device
+245 kernel launches of a decode step cost one graph launch (at batch 1: gdnk_mega.py, a single kernel). Attention reads the current length from the device
 counter, so the same graph serves every step. Rounding to bf16 happens at the same points as in the base model.
 """
 import torch

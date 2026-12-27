@@ -23,8 +23,8 @@
 {{table:gdn_decode}}
 
 <h2>What limits it now</h2>
-<p>Memory bandwidth for B &ge; 32. At B = 32 the state traffic is 67 MB, at least 0.23 ms at 288 GB/s, against 0.27 ms measured. At B = 256 it is 537 MB, at least 1.86 ms, against 2.10 ms measured: 88&ndash;89% of peak bandwidth. At B = 1 the time is close to the cost of one kernel launch.</p>
+<p>Memory bandwidth for B &ge; 32. At B = 32 the state traffic is 67 MB, at least 0.23 ms at 288 GB/s, against 0.27 ms measured. At B = 256 it is 537 MB, at least 1.86 ms, against 2.10 ms measured: 86&ndash;89% of peak bandwidth. At B = 1 the time is close to the cost of one kernel launch.</p>
 
 <h2>Existing code used</h2>
-<p>None. The kernel is our own Triton code. Block sizes and warp counts were chosen by sweeps on the two GPUs.</p>
+<p>None. The kernel is our own Triton code.</p>
 </body></html>
