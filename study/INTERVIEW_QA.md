@@ -5,7 +5,7 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 ## Basics
 
 **1. What did you build?**
-"Fast GPU code for Qwen3.5-0.8B. Five Triton kernels for its Gated DeltaNet layers, and a full backbone with int8 weights, where one persistent CUDA kernel runs the whole batch-1 decode step. On the organisers' tool it is about 5.9 times faster than the baseline on a 4060 Ti, and 4.8 times on a T4."
+"Fast GPU code for Qwen3.5-0.8B. Five Triton kernels for its Gated DeltaNet layers, and a full backbone with int8 weights, where one persistent CUDA kernel runs the whole batch-1 decode step. On the organisers' tool it is about 5.9 times faster than the baseline on a 4060 Ti, and 4.7 times on a T4."
 
 **2. What is a GPU kernel?**
 "A function that runs on the GPU as many independent blocks of threads. Each block picks its part of the data from its id."
@@ -91,7 +91,7 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 "Triton does not use the T4's tensor cores for tl.dot, so my matrix products run on the ordinary units. The fix would be cuBLAS or CUDA with tensor-core instructions. I tried a cuBLAS loop for the state pass and it was slower, because of many small launches."
 
 **27. What would you try next there?**
-"Writing the scan in CUDA C++, which can use the T4's tensor cores directly. I have two drafts that pass the correctness tests. On the 4060 Ti they are 3 to 5 times slower than my Triton version, so they are not in the submission." *(T4 timing is still pending; update this answer when it arrives.)*
+"I already tried two versions of the scan in CUDA C++. One uses the T4's tensor cores directly, the other avoids matrix products. Both are correct, but on the T4 they reach only 0.8 to 0.9 and 0.6 to 0.7 of my Triton version's speed, so I left them out. Next I would profile where the tensor-core version waits."
 
 ## Backbone
 
@@ -120,7 +120,7 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 "A step reads about 776 MB of weights, so at least 2.8 ms with the states. I measure 3.13 ms, about 88% of the memory limit. With 245 separate kernels it was 3.83 ms, because memory went idle at every kernel boundary."
 
 **35. What happens to memory at batch 64 and length 4096?**
-"Prefill is done in groups of at most 16k tokens. On the T4 the stress test with both models loaded peaked at 12.65 to 12.93 GiB; NOTES says 13.7 GiB with shared weights. It is tight there."
+"Prefill is done in groups of at most 16k tokens. On the T4 the stress test peaked at 13.1 GiB of 15. It is tight there, but it fits."
 
 ## Correctness and honesty
 
@@ -166,6 +166,9 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 
 **48. What if the scoring machine has no nvcc?**
 "The model prints a warning and uses the Triton decode. I tested that: it still passes, at 3.83 ms instead of 3.13 ms."
+
+**48b. What if the single kernel is slower on a bigger GPU?**
+"At load time I check it and also time both decodes for a few steps, and keep the faster one. I tested this by making the kernel slow on purpose: it switched to Triton and gave the same tokens."
 
 **49. What does the L2 prefetch in the Triton kernels do? Can it break a result?**
 "The last programs of a product ask for the start of the next matrix to be loaded into L2, so memory works while small kernels run. It is only a hint and changes no value. I checked that the logits are bit-identical."

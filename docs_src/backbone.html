@@ -22,13 +22,13 @@
 </ul>
 
 <h2>Batch-1 decode in one kernel (compute capability &ge; 8.0)</h2>
-<p>With 245 launches per step, memory idles at every kernel boundary. A single CUDA C++ kernel therefore runs the whole step, 24 layers and LM head, with one block per SM. Activations pass between blocks as 32-bit words that hold the bf16 value and a step number: a reader waits until the number is right, so no grid-wide barrier is needed. One warp per block prefetches the next weights into L2 meanwhile. Every wait has a timeout. When the model is loaded, the kernel is compared with the Triton decode on a few steps; without <code>nvcc</code>, or if the check fails, the Triton decode is used.</p>
+<p>With 245 launches per step, memory idles at every kernel boundary. A single CUDA C++ kernel therefore runs the whole step, 24 layers and LM head, with one block per SM. Activations pass between blocks as 32-bit words that hold the bf16 value and a step number: a reader waits until the number is right, so no grid-wide barrier is needed. One warp per block prefetches the next weights into L2 meanwhile. Every wait has a timeout. When the model is loaded, the kernel is checked and timed against the Triton decode on a few steps; without <code>nvcc</code>, if the check fails, or if Triton is faster, the Triton decode is used.</p>
 
 <h2>Decode as a CUDA graph</h2>
 <p>Token ids, states, KV cache and a position counter live in fixed GPU buffers. After one eager step, the whole step is recorded twice, with and without the state write-back, and every later step replays one graph (1 kernel at batch 1, 245 in the Triton decode; the baseline step launches 1,861). A new prefill of the same shape reuses the graphs. Prefills run in groups of at most 16,384 tokens, which bounds memory: 64 &times; 4096 peaks at 6.9 GiB on the RTX 4060 Ti and 13.7 GiB on the T4, including the base model's weights.</p>
 
 <h2>Correctness</h2>
-<p>Development set: top-1 agreement {{top1:u}} (RTX 4060 Ti) and {{top1:t}} (T4), limit 98%; mean KL {{kl:u}} and {{kl:t}}, limit 1e-2. On about 472,000 positions of WikiText with random batch shapes, the RTX 4060 Ti version agrees on 98.5%.</p>
+<p>Development set: top-1 agreement {{top1:u}} (RTX 4060 Ti) and {{top1:t}} (T4), limit 98%; mean KL {{kl:u}} and {{kl:t}}, limit 1e-2. On about 472,000 positions of WikiText with random batch shapes, the RTX 4060 Ti version agrees on 98.5%, and on 58,000 positions the T4 version on 99.2%.</p>
 
 <h2>Measured end-to-end speedups (organizers' evaluate.py)</h2>
 {{e2e}}

@@ -142,8 +142,31 @@ class MegaB1:
             t.zero_()
 
 
+def step_ms(bb, st, step, rounds=5):
+    """GPU time of a decode step replayed as CUDA graphs, as Backbone.decode does: the best of a few 8-step periods."""
+    graphs, best = {}, float("inf")
+    for f in (False, True):
+        graphs[f] = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graphs[f]):
+            out = step(st, f)
+    t0, t1 = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    for _ in range(rounds):
+        st.pos.zero_()
+        st.n.zero_()
+        torch.cuda.synchronize()
+        t0.record()
+        for i in range(8):
+            graphs[i == 7].replay()
+        t1.record()
+        t1.synchronize()
+        best = min(best, t0.elapsed_time(t1) / 8)
+    del out
+    return best
+
+
 def create(bb):
-    """The kernel, after a check against the backbone's own decode; None if anything fails (no nvcc, too few SMs, ...)."""
+    """The kernel, after a check against the backbone's own decode; None if anything fails (no nvcc, too few SMs, ...) or
+    if the Triton decode is faster on this GPU."""
     try:
         m = MegaB1(bb)
         a, b = bb.new_state(1, 64), bb.new_state(1, 64)
@@ -154,7 +177,11 @@ def create(bb):
             m.check()
             if not (x - y).norm() < 0.05 * y.norm():                    # also catches NaN
                 raise RuntimeError("logits differ from the Triton decode")
+        t_mega, t_triton = step_ms(bb, a, m.step), step_ms(bb, b, bb.triton_step)
+        m.check()
         m.cache.clear()
+        if t_mega > t_triton:                                           # possible on GPUs with many more SMs
+            return None
         return m
     except Exception as e:                                              # noqa: BLE001  every failure has the same remedy
         warnings.warn(f"persistent decode kernel not used, keeping the Triton decode: {str(e)[:300]}")

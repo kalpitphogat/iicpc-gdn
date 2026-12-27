@@ -21,6 +21,9 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 .arr { font-size: 22pt; color: #0b3d75; }
 .foot { position: absolute; bottom: 7mm; left: 20mm; right: 20mm; font-size: 10pt; color: #6b7785; display: flex; justify-content: space-between; }
 .muted { color: #5b6673; }
+.lg { font-size: 12.5pt; color: #444; margin: 0 0 3mm 0; display: flex; align-items: center; } .lg i { width: 4mm; height: 4mm; border-radius: 1mm; margin-right: 2mm; }
+.br { display: flex; align-items: center; margin: 0 0 4mm 0; } .bn { width: 47mm; font-size: 14pt; flex: none; } .bs { flex: 1; border-left: 1px solid #b8c0ca; }
+.bl { display: flex; align-items: center; height: 6mm; margin: 0.7mm 0; } .bl i { height: 5.6mm; border-radius: 0 1.2mm 1.2mm 0; } .bl span { font-size: 13pt; margin-left: 2.5mm; }
 </style></head><body>
 
 <div class="s">
@@ -33,7 +36,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 </div>
 
 <div class="s"><h2>Results at a glance</h2>
-<div class="cols"><div><table><tr><th>part 1: kernel</th><th>RTX 4060 Ti</th><th>Tesla T4</th></tr><tr><td>conv1d_prefill</td><td>{{k:u:conv1d_prefill}}</td><td>{{k:t:conv1d_prefill}}</td></tr><tr><td>gdn_prefill</td><td>{{k:u:gdn_prefill}}</td><td>{{k:t:gdn_prefill}}</td></tr><tr><td>gated_rmsnorm</td><td>{{k:u:gated_rmsnorm}}</td><td>{{k:t:gated_rmsnorm}}</td></tr><tr><td>gdn_decode</td><td>{{k:u:gdn_decode}}</td><td>{{k:t:gdn_decode}}</td></tr><tr><td>conv1d_decode</td><td>{{k:u:conv1d_decode}}</td><td>{{k:t:conv1d_decode}}</td></tr></table></div>
+<div class="cols"><div style="flex:1.25"><p style="margin:0 0 2mm 0">Part 1: speedup of each kernel</p>{{kchart}}</div>
 <div><p style="margin-top:0">Part 2: end-to-end backbone</p><div class="big">{{E:u}} <span style="font-size:24pt" class="muted">RTX 4060 Ti</span></div><div class="big">{{E:t}} <span style="font-size:24pt" class="muted">Tesla T4</span></div>
 <ul><li>top-1 agreement <b>{{top1:u}}</b> and <b>{{top1:t}}</b> (limit 98%)</li>
 <li>every kernel passes every correctness case, including real activations</li></ul></div></div>
@@ -75,32 +78,52 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <li><b>Merged projections:</b> 4 products per layer instead of 7&ndash;8.</li>
 <li><b>Fused kernels:</b> the MLP's gate and up products, silu and int8 output are one kernel in prefill (1.37&times; faster than separate ones). Also add + norm and attention prep.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Decode</b></p>
-<ul><li><b>Batch 1: one persistent CUDA kernel</b> for all 24 layers and the LM head, one block per SM. Blocks wait for each other's data instead of ending, while a prefetch warp keeps memory busy.</li>
+<ul><li><b>Batch 1: one persistent CUDA kernel</b> for all 24 layers and the LM head (next slide).</li>
 <li><b>Larger batches:</b> 245 Triton kernels, replayed as a CUDA graph. The baseline launches 1,861. Each product prefetches what the step reads next.</li>
 <li><b>Deferred state writes:</b> the large recurrent state is read every step but written back only every 8th, and stored in fp16 for batches. That is about a quarter of the traffic.</li></ul></div></div>
 <div class="foot"><span>Prefill runs in groups of at most 16k tokens, so memory stays bounded up to 64 &times; 4096</span><span>6</span></div></div>
+
+<div class="s"><h2>Batch-1 decode: 24 layers in one kernel</h2>
+<div style="width:255mm"><svg viewBox="0 0 860 200" style="width:100%;height:auto;display:block" font-family="Helvetica Neue, Arial" font-size="15" fill="#15202b">
+<text x="0" y="36">245 kernels</text><rect x="150.0" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="203.3" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="256.7" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="310.0" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="363.3" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="416.7" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="470.0" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="523.3" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="576.7" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="630.0" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="683.3" y="14" width="37.3" height="34" rx="3" fill="#257de0"/><rect x="736.7" y="14" width="37.3" height="34" rx="3" fill="#257de0"/>
+<text x="150" y="70" font-size="13" fill="#5b6673">memory is idle at every kernel boundary</text>
+<text x="0" y="122">1 kernel</text><rect x="150" y="100" width="523" height="34" rx="3" fill="#257de0"/>
+<text x="150" y="156" font-size="13" fill="#5b6673">a prefetch warp in each block keeps the weights coming</text>
+<text x="683" y="122" font-size="14">{{e2ems:u:2}} ms</text><text x="796" y="36" font-size="14">3.83 ms</text>
+<text x="150" y="190" font-size="13" fill="#5b6673">time of one batch-1 step on the RTX 4060 Ti &#8594; (total to scale; blue: reading weights, simplified drawing)</text></svg></div>
+<div class="cols" style="margin-top:5mm"><div><p style="margin:0 0 2mm 0"><b>Waiting without a barrier</b></p>
+<div style="display:flex;gap:0.6mm;font-size:13.5pt;text-align:center"><div style="flex:1;background:#dbe8f8;padding:2.5mm;border-radius:1.5mm 0 0 1.5mm">step number (16 bits)</div><div style="flex:1;background:#eef0f3;padding:2.5mm;border-radius:0 1.5mm 1.5mm 0">bf16 value (16 bits)</div></div>
+<p style="margin-top:2.5mm">Every activation is one 32-bit word. A block waits until the word carries the step number it expects, so it never uses an old value.</p></div>
+<div><p style="margin:0 0 2mm 0"><b>If something goes wrong</b></p><ul><li>Every wait has a timeout.</li><li>At load, the kernel is checked and timed against the Triton decode. Triton is used if the check fails, if <code>nvcc</code> is missing, or if Triton is faster.</li></ul></div></div>
+<div class="foot"><span>One block per SM: 8 compute warps and 1 prefetch warp. Scheme adapted from SamuelReeder/megakernels (MIT).</span><span>7</span></div></div>
 
 <div class="s"><h2>End-to-end results</h2>
 {{e2e}}
 <ul style="margin-top:6mm"><li><b>Batch-1 decode</b> is limited by reading the weights from memory. Going from 245 kernels to one cut the step from 3.83 to {{e2ems:u:2}} ms on the RTX 4060 Ti.</li>
 <li><b>T4:</b> no bf16 tensor cores, so prefill and batched decode use fp16 there, and batch-1 decode uses int8.</li></ul>
-<div class="foot"><span></span><span>7</span></div></div>
+<div class="foot"><span></span><span>8</span></div></div>
+
+<div class="s"><h2>Where the time goes now</h2>
+{{shares}}
+<ul style="margin-top:5mm"><li><b>The matrix products dominate</b> both cases, so they set the pace. In prefill they are limited by int8 arithmetic, in decode by reading the weights from memory.</li>
+<li><b>The GDN recurrence,</b> the subject of this challenge, is now a small part of prefill.</li></ul>
+<div class="foot"><span>Share of GPU time on the RTX 4060 Ti (PyTorch profiler)</span><span>9</span></div></div>
 
 <div class="s"><h2>How we checked correctness</h2>
-<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured about 472,000 positions of WikiText with random batch shapes: 98.5% top-1 on the RTX 4060 Ti.</li>
+<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured about 472,000 positions of WikiText with random batch shapes: 98.5% top-1 on the RTX 4060 Ti, and 99.2% on 58,000 positions on the T4.</li>
 <li><b>Several kinds of text,</b> about 24,600 positions each: the organizers' sample text 98.6%, WikiText 98.7%, source code 98.9%.</li>
 <li><b>Random shapes:</b> more than 2,000 rounds over all five kernels against the reference, with no failure.</li>
 <li><b>Size limits:</b> 256 decode steps from a 1-token prompt, and batch 64 &times; 4096 tokens.</li>
-<li><b>Fallback:</b> the persistent kernel is compared with the Triton decode at load time, and every wait has a timeout. If that check fails, or <code>nvcc</code> is missing, the Triton decode is used.</li>
+<li><b>Fallback:</b> we ran the persistent kernel without <code>nvcc</code>, and with a version made slow on purpose. The Triton decode took over and the results stayed correct.</li>
 <li><b>What we rejected:</b> int8 activations in decode, one scale per whole row, and fusing the convolution into gdn_prefill (slower).</li>
 <li><b>Rules:</b> no global flags changed, no cached results, no special-casing of inputs.</li></ul>
-<div class="foot"><span></span><span>8</span></div></div>
+<div class="foot"><span></span><span>10</span></div></div>
 
 <div class="s"><h2>What is ours, and what we used</h2>
 <div class="cols"><div class="box"><p style="margin-top:0"><b>Our own work</b></p>
 <ul><li>All Triton kernels: the five slots, the strided variants, add+norm, silu&middot;up, attention prep and the split-K decode attention.</li>
 <li>The gdn_prefill reformulation on raw inputs.</li>
-<li>The backbone: int8 kernels, deferred state writes and the CUDA-graph design.</li></ul></div>
+<li>The backbone: int8 kernels, deferred state writes, prefetching and the CUDA-graph design.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Used, with credit</b></p>
 <ul><li>The chunkwise WY algorithm: Yang, Kautz and Hatamizadeh (ICLR 2025).</li>
 <li>Group-wise int8 quantization: a standard method.</li>
@@ -108,6 +131,6 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <li>flash-linear-attention: used only as a speed reference.</li>
 <li>conv1d_decode approach: the handout's Triton example.</li>
 <li>PyTorch: cuBLAS GEMMs, SDPA flash attention (prefill) and CUDA graphs. Triton.</li></ul></div></div>
-<div class="foot"><span></span><span>9</span></div></div>
+<div class="foot"><span></span><span>11</span></div></div>
 
 </body></html>

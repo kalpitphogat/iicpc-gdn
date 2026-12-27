@@ -36,12 +36,12 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 ## Results (organizers' `evaluate.py`, full run)
 | | RTX 4060 Ti | Tesla T4 |
 |---|---|---|
-| conv1d_prefill | 26.4x | 24.9x |
-| conv1d_decode | 4.6x | 6.3x |
-| gdn_prefill | 20.1x | 2.8x |
+| conv1d_prefill | 26.4x | 25.0x |
+| conv1d_decode | 4.5x | 6.8x |
+| gdn_prefill | 20.1x | 2.7x |
 | gdn_decode | 5.2x | 5.5x |
-| gated_rmsnorm | 7.7x | 8.9x |
-| end-to-end | 5.94x | 4.82x |
+| gated_rmsnorm | 7.8x | 9.2x |
+| end-to-end | 5.91x | 4.73x |
 | top-1 agreement (limit 98%) | 98.8% | 99.0% |
 
 ## Credits

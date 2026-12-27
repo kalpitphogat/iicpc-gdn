@@ -2,7 +2,7 @@
 
 This describes the code of **27 December** (branch `main`). The older tag `submit-v2` has no persistent kernel, no fp16 states, no fused MLP kernel and no prefetching; it reached 5.08x on the 4060 Ti.
 
-**The T4 numbers are from the older code.** Today's code has not run on a T4 yet.
+The T4 numbers in section 7 are from the older code; the current code gives almost the same: 4.73x, top-1 99.0%.
 
 Numbers come from `results/final_u7.json` (RTX 4060 Ti), `results/final_t4.json` (Tesla T4), `NOTES.md` and `results/night-*/results.txt`. Where a number is something I worked out by hand, it says so.
 
@@ -15,7 +15,7 @@ The code is in `submission/`.
 - The model is Qwen3.5-0.8B. It has 24 layers: 18 Gated DeltaNet (GDN) layers and 6 attention layers.
 - Part 1: we rewrote five small functions of the GDN layers as GPU kernels (in Triton).
 - Part 2: we rewrote the whole model (the "backbone"). It stores weights as int8. At batch 1, one CUDA kernel runs the whole decode step. For larger batches the step is 245 small kernels, recorded as a CUDA graph.
-- Result: **5.94x** end to end on a 4060 Ti, **4.82x** on a T4 (older code). Top-1 agreement 98.8% and 99.0%. The limit is 98%.
+- Result: **5.91x** end to end on a 4060 Ti, **4.73x** on a T4 (runs differ by about 1%). Top-1 agreement 98.8% and 99.0%. The limit is 98%.
 
 ---
 
@@ -444,6 +444,7 @@ Prefill processes at most 16,384 tokens at a time (`PREFILL_TOKENS`). Sequences 
 - Blocks wait for each other, so all of them must be on the GPU at the same time. We use exactly one per SM and launch cooperatively.
 - Every wait has a 2-second **timeout**. If one fires, the logits are NaN, and from the next prefill on the Triton decode is used.
 - When the model is loaded, 4 steps are compared with the Triton decode. If they differ, or `nvcc` is missing, or the GPU is older than Ampere (like the T4), the Triton decode is used from the start.
+- On a GPU with many more SMs the single kernel might be slower. So both decodes are also **timed** at load, and the faster one is kept.
 
 **Result:** 3.83 → 3.13 ms per step on the 4060 Ti.
 
@@ -496,7 +497,7 @@ Per token and head: Sᵀk, Sᵀq and the update are each 128 × 128 multiply-add
 | prefill B=8, T=512 | 591.7 → 75.1 | 7.88x | 2236 → 440 | 5.08x |
 | decode B=1 | 12.08 → 3.13 | 3.84x | 41.16 → 6.59 | 6.24x |
 | decode B=32 | 31.78 → 5.58 | 5.70x | 94.37 → 18.73 | 5.01x |
-| **geometric mean** | | **5.94x** | | **4.82x** |
+| **geometric mean** | | **5.94x** (final run: 5.91x) | | **4.82x** |
 
 The **geometric mean** of 4 numbers is the 4th root of their product. It stops one big speedup from dominating. (T4 columns: older code.)
 
@@ -523,7 +524,7 @@ Conv states must be exact. All our cases pass. (`study/check_interp.py` also run
 | | dev set top-1 | mismatches of 1,712 | mean KL |
 |---|---|---|---|
 | 4060 Ti | 98.77% | 21 | 1.6e-3 |
-| T4 (older code) | 99.01% | 17 | 8.7e-4 |
+| T4 | 99.01% | 17 | 8.4e-4 |
 
 ### Why top-1 is close to the limit on the 4060 Ti
 
@@ -551,7 +552,7 @@ Larger test of this exact code: about 472,000 WikiText positions with random bat
 | int8 activations in decode | 97.6% top-1 | below the limit | presentation |
 | cuBLAS loop for the T4 state pass | slower than Triton | many small launches | NOTES.md |
 | replaying short prefills as CUDA graphs | at most 1.05x | the kernels themselves take most of the time | 27 December |
-| gdn_prefill in CUDA C++ (two versions, meant for the T4) | 3–5x slower on the 4060 Ti | ours uses bf16 tensor cores there; not yet timed on a T4 | 27 December |
+| gdn_prefill in CUDA C++ (two versions, meant for the T4) | 3–5x slower on the 4060 Ti | on a T4 they are slower too: 0.6–0.7x and 0.8–0.9x of ours | 27 December |
 | all-bf16 backbone prefill (old design) | 98.7% vs 98.9% | a bit less accurate | NOTES.md |
 
 ---
