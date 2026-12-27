@@ -1,0 +1,16 @@
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.quarantine'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.quarantine'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.quarantine'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.quarantine'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.quarantine'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.quarantine'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+[user7] GPU free: 15805 MiB
+prefill B=1 T=4096: mine 0.623 ms  fla 1.849 ms   err vs ref: mine o 3.61e-03 S 2.32e-03 | fla o 4.29e-03 S 2.71e-03
+prefill B=4 T=2048: mine 1.224 ms  fla 3.857 ms   err vs ref: mine o 3.62e-03 S 2.32e-03 | fla o 4.30e-03 S 2.79e-03
+prefill B=1 T=16384: mine 2.348 ms  fla 7.508 ms   err vs ref: mine o 3.60e-03 S 2.28e-03 | fla o 4.30e-03 S 2.91e-03

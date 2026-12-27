@@ -25,7 +25,7 @@
 
 <h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
 {{table:gdn_prefill}}
-<p class="note">For reference, flash-linear-attention's <code>chunk_gated_delta_rule</code> took 7.6 ms at 1&times;16384 on the same RTX 4060 Ti.</p>
+<p class="note">For reference, flash-linear-attention's <code>chunk_gated_delta_rule</code> took 7.5 ms at 1&times;16384 on the same RTX 4060 Ti.</p>
 
 <h2>What limits it now</h2>
 <p>The scan is about two thirds of the time. It is sequential over chunks, so at B = 1 only 64 programs run at once. On a T4, Triton's dots run on the ordinary fp32 units instead of tensor cores, which explains the smaller speedup there.</p>

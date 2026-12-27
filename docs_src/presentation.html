@@ -46,7 +46,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <li><b>gdn_prefill:</b> the only compute-heavy kernel. The chunked WY form maps onto tensor cores.</li>
 <li><b>Backbone:</b> int8 weights, merged products, fused norms and activations, and a batch-1 decode step in one kernel.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Guiding rule</b></p><p>Measure the floor first: bytes moved &divide; bandwidth, and FLOPs &divide; tensor-core peak. Then close the gap to it.</p>
-<p>Our three large memory-bound kernels now run at 84&ndash;89% of the memory-bandwidth floor.</p></div></div>
+<p>Our three large memory-bound kernels now run at 84&ndash;89% of peak memory bandwidth.</p></div></div>
 <div class="foot"><span></span><span>3</span></div></div>
 
 <div class="s"><h2>gdn_prefill: the chunked rule on raw inputs</h2>
@@ -55,7 +55,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <ul><li><b>The usual form</b> solves for two matrices as large as the inputs and writes them, scaled inputs and per-chunk states to memory.</li>
 <li><b>Ours</b> stores only two small matrices per 32-token chunk. The scan reads q, k and v straight from the input and writes the output directly.</li>
 <li><b>Stable inverse:</b> 16&times;16 diagonal blocks by substitution in fp32, then a short exact recursion.</li>
-<li><b>Result:</b> {{k:u:gdn_prefill}} over the baseline, and {{ms:u:gdn_prefill:2}} ms at 1&times;16384 against 7.6 ms for flash-linear-attention on the same GPU.</li></ul>
+<li><b>Result:</b> {{k:u:gdn_prefill}} over the baseline, and {{ms:u:gdn_prefill:2}} ms at 1&times;16384 against 7.5 ms for flash-linear-attention on the same GPU.</li></ul>
 <div class="foot"><span>Chunkwise algorithm: Yang et al., Gated Delta Networks (ICLR 2025). The reformulation and the code are our own.</span><span>4</span></div></div>
 
 <div class="s"><h2>The memory-bound kernels</h2>
@@ -87,11 +87,11 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <div class="foot"><span></span><span>7</span></div></div>
 
 <div class="s"><h2>How we checked correctness</h2>
-<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured @FUZZN@ positions of WikiText with random batch shapes: @FUZZP@ top-1 on the RTX 4060 Ti.</li>
-<li><b>Several kinds of text,</b> about 24,600 positions each: the organizers' sample text 98.6%, WikiText 98.7%, source code 99.0%.</li>
-<li><b>Random shapes:</b> more than 5,000 rounds over all five kernels against the reference, with no failure.</li>
+<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured about 472,000 positions of WikiText with random batch shapes: 98.5% top-1 on the RTX 4060 Ti.</li>
+<li><b>Several kinds of text,</b> about 24,600 positions each: the organizers' sample text 98.6%, WikiText 98.7%, source code 98.9%.</li>
+<li><b>Random shapes:</b> more than 2,000 rounds over all five kernels against the reference, with no failure.</li>
 <li><b>Size limits:</b> 256 decode steps from a 1-token prompt, and batch 64 &times; 4096 tokens.</li>
-<li><b>Fallback:</b> the persistent kernel is compared with the Triton decode at load time, and every wait has a timeout. If anything fails, the Triton decode is used.</li>
+<li><b>Fallback:</b> the persistent kernel is compared with the Triton decode at load time, and every wait has a timeout. If that check fails, or <code>nvcc</code> is missing, the Triton decode is used.</li>
 <li><b>What we rejected:</b> int8 activations in decode, one scale per whole row, and fusing the convolution into gdn_prefill (slower).</li>
 <li><b>Rules:</b> no global flags changed, no cached results, no special-casing of inputs.</li></ul>
 <div class="foot"><span></span><span>8</span></div></div>
