@@ -12,6 +12,7 @@ import triton
 import triton.language as tl
 
 import gdnk_mega
+import gdnk_t4
 from gdnk_kernels import (D, H, conv1d_decode_strided, conv1d_prefill_into, gated_rmsnorm_strided)
 from gdnk_lazy import PERIOD, History, gdn_decode_lazy
 from gdnk_prefill import gdn_prefill_wy
@@ -236,7 +237,7 @@ class DualWeight:
 def mm(x, W, small=False, nx=None):
     """x W^T, result in x's dtype. W: int8 QWeight, or a bf16 / fp16 tensor (cuBLAS). small: decode-size products."""
     if isinstance(W, DualWeight):
-        W = W.q if small and x.shape[0] == 1 else W.h
+        W = W.q if small and x.shape[0] == 1 and tuple(W.shape) not in gdnk_t4.OPT["b1_fp16"] else W.h
     if isinstance(W, QWeight):
         return matmul(x, W, small, nx)
     if W.dtype == x.dtype:
@@ -383,6 +384,8 @@ class Backbone:
             if self.fp16:                                               # no flash attention there, and the memory-efficient
                 K, V = (t.repeat_interleave(NH // NKV, dim=1) for t in (K, V))      # kernel needs as many K, V heads as q heads
             out = F.scaled_dot_product_attention(qh, K, V, is_causal=True, enable_gqa=not self.fp16, scale=HD ** -0.5)
+            if self.fp16 and gdnk_t4.OPT["gate"] == "fused":            # candidate, off by default
+                return mm(gdnk_t4.gate(out, proj, T), L["o"], st.small)
             gate = proj[:, :NH * 2 * HD].unflatten(1, (NH, 2 * HD))[:, :, HD:]
             o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).reshape(M, NH * HD)
         return mm(o, L["o"], st.small)

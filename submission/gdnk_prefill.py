@@ -9,6 +9,8 @@ import torch
 import triton
 import triton.language as tl
 
+import gdnk_t4
+
 H, D = 16, 128
 
 
@@ -145,6 +147,8 @@ def gdn_prefill_wy(qkv, a, b, ab_stride, A_log, dt_bias, S, mat=None, dt=None, c
     _wy_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, Ti, at, f, cd, tmp, T, NC, ab_stride,
                           HH=H, DD=D, BT=BT, NB=BT // 16, NK=norm_k, num_warps=c["pw"], num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
+    if norm_k and gdnk_t4.OPT["scan"] != "triton" and gdnk_t4.scan(qkv, Ti, at, f, cd, o, S, T, NC, BT):       # candidates, off by default
+        return o
     _wy_scan[(D // c["BV"], B * H)](qkv, Ti, at, f, cd, o, S, T, NC, HH=H, DD=D, BT=BT, BV=c["BV"], DT=dt, NK=norm_k,
                                     num_warps=c["sw"], num_stages=c["ss"])
     return o
