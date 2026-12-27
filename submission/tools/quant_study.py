@@ -74,6 +74,11 @@ def build(spec):
                     if g: L[k] = QW(q(L[k], g).half(), None)
         if "head" in want: bb.head = QW(torch.cat([q(c, want["head"]).half() for c in W["embed_tokens.weight"].split(16384)]), None)
         return bb
+    if spec == "real32":                                                       # recurrent states in fp32
+        bb = G.Backbone(W, dims); pf = bb.prefill
+        def prefill(*a):
+            k = G.STATE_DT; G.STATE_DT = torch.float32; l = pf(*a); G.STATE_DT = k; return l
+        bb.prefill = prefill; return bb
     if spec == "realmax":                                                      # scales from the largest weight only
         import gdnk_quant as Q; k = Q.LEVELS; Q.LEVELS = (127.0,); bb = G.Backbone(W, dims); Q.LEVELS = k; return bb
     if spec == "real": return G.Backbone(W, dims)
@@ -124,4 +129,6 @@ with torch.no_grad():
                 l = bb.prefill(x[:, :T], T + D) if j == 0 else dec(bb, x[:, T + j - 1])
                 st[s][0] += (lb.gather(-1, l.argmax(-1)[:, None])[:, 0] == top).sum().item()
                 st[s][1] += (lp.exp() * (lp - F.log_softmax(l.float(), -1))).sum().item(); st[s][2] += B
+for s, bb in cands.items():
+    if bb.st.ssm[0].dtype != torch.float32 or s == "real32": print(f"QUANT {s}: state {bb.st.ssm[0].dtype}, largest value {max(t.abs().max().item() for t in bb.st.ssm.values()):.3g}")
 for s, (a, k, n) in st.items(): print(f"QUANT {SRC:5s}{s:12s} top1 {a / n:.4f}  KL {k / n:.2e}  ({n} positions)", flush=True)

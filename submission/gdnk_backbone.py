@@ -237,7 +237,9 @@ class _State:
         d, dev = bb.d, bb.device
         self.B, self.ML = B, ML
         self.conv = {i: torch.zeros(B, d.conv_dim, d.conv_k, device=dev, dtype=torch.bfloat16) for i in d.gdn_layers}
-        self.ssm = {i: torch.zeros(B, H, D, D, device=dev, dtype=torch.float32) for i in d.gdn_layers}
+        # Recurrent states: a third of what a large batch reads per step, so they are kept in fp16 there (fp32 at batch 1).
+        sdt = torch.float32 if B == 1 else STATE_DT
+        self.ssm = {i: torch.zeros(B, H, D, D, device=dev, dtype=sdt) for i in d.gdn_layers}
         self.kc = {i: torch.zeros(B, d.n_kv_heads, ML, d.head_dim, device=dev, dtype=torch.bfloat16) for i in d.attn_layers}
         self.vc = {i: torch.zeros_like(self.kc[i]) for i in d.attn_layers}
         self.pos = torch.zeros(1, device=dev, dtype=torch.int32)       # position of the next token
@@ -265,6 +267,7 @@ class _StateView:
 
 
 PREFILL_TOKENS = 16384
+STATE_DT = torch.float16   # recurrent states for batches above 1; all arithmetic on them is fp32
 
 
 class Backbone:

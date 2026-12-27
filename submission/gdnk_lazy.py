@@ -40,13 +40,14 @@ def _gdn_decode_lazy(y_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr, s_ptr, kh_ptr, dh_p
     Kh = tl.load(kh_ptr + hb + kd[None, :], mask=mi[:, None], other=0.0) * w[:, None]
     Dh = tl.load(dh_ptr + hb + vd[None, :], mask=mi[:, None], other=0.0)
     sp = s_ptr + bh * DD * DD + kd[:, None] * DD + vd[None, :]
-    S = tl.load(sp) * tl.exp(Gt)
+    S = tl.load(sp).to(tl.float32) * tl.exp(Gt)
     Sk = tl.sum(S * k[:, None], axis=0) + tl.sum(tl.sum(Kh * k[None, :], axis=1)[:, None] * Dh, axis=0)
     dl = (v - Sk) * beta
     o = tl.sum(S * q[:, None], axis=0) + tl.sum(tl.sum(Kh * q[None, :], axis=1)[:, None] * Dh, axis=0) + tl.sum(k * q, axis=0) * dl
     tl.store(o_ptr + bh * DD + vd, o.to(tl.bfloat16))
     if FLUSH:
-        tl.store(sp, S + tl.dot(tl.trans(Kh), Dh, input_precision="ieee") + k[:, None] * dl[None, :])
+        S = S + tl.dot(tl.trans(Kh), Dh, input_precision="ieee") + k[:, None] * dl[None, :]
+        tl.store(sp, S.to(s_ptr.dtype.element_ty))
     else:
         tl.store(dh_ptr + (bh * R + n) * DD + vd, dl)
         if pv == 0:

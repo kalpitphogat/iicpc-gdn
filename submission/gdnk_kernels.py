@@ -9,7 +9,7 @@ import triton.language as tl
 from gdnk_prefill import gdn_prefill_wy
 
 H, D, C, K = 16, 128, 6144, 4
-SLOT_CFG = dict(conv_decode=(256, 4))            # (channels per program, warps)
+SLOT_CFG = dict(conv_decode=None, norm=None)     # tuning tools only: fixed (block size, warps) instead of the defaults
 
 
 # ============================================================================ gated_rmsnorm
@@ -34,7 +34,7 @@ def gated_rmsnorm_strided(x, z, zs, weight, eps):
     """x [N,D] contiguous; z addressed by token stride zs (see the kernel)."""
     N, DD = x.shape
     y = torch.empty_like(x)
-    BN, nw = (16, 4) if N <= 4096 else (2, 1)
+    BN, nw = SLOT_CFG["norm"] or ((1, 1) if N <= 64 else (8, 1) if N <= 4096 else (16, 2))
     _rmsnorm_kernel[(triton.cdiv(N, BN),)](x, z, weight, y, N, eps, zs, HH=H, BN=BN, DD=DD, num_warps=nw)
     return y
 
@@ -88,26 +88,31 @@ def conv1d_prefill(x, weight):
 
 
 @triton.jit
-def _conv_decode_kernel(x_ptr, st_ptr, w_ptr, y_ptr, XS, CC: tl.constexpr, KK: tl.constexpr, BC: tl.constexpr):
-    pid_c = tl.program_id(0)
-    b = tl.program_id(1)
-    c = pid_c * BC + tl.arange(0, BC)
-    j = tl.arange(0, KK)
-    sp = st_ptr + (b * CC + c[:, None]) * KK + j[None, :]
-    nxt = tl.load(sp + 1, mask=j[None, :] < KK - 1, other=0.0)          # state[..., j+1]
-    xv = tl.load(x_ptr + b * XS + c)
-    new = tl.where(j[None, :] == KK - 1, xv[:, None], nxt)
-    tl.store(sp, new)
-    w = tl.load(w_ptr + c[:, None] * KK + j[None, :]).to(tl.float32)
-    acc = tl.sum(new.to(tl.float32) * w, axis=1)
+def _conv_decode_kernel(x_ptr, st_ptr, w_ptr, y_ptr, XS, CC: tl.constexpr, BC: tl.constexpr):
+    # A channel's four bf16 values are handled as one 64-bit word (oldest value in the low bits): the shift by one position
+    # is a 16-bit right shift with x in the top bits, and state and weights take one load per channel instead of four.
+    b = tl.program_id(1).to(tl.int64)
+    c = tl.program_id(0) * BC + tl.arange(0, BC)
+    s = tl.load(st_ptr + b * CC + c)
+    x = tl.load(x_ptr + b * XS + c).to(tl.int64)
+    w = tl.load(w_ptr + c)
+    s = ((s >> 16) & 0xFFFFFFFFFFFF) | (x << 48)
+    tl.store(st_ptr + b * CC + c, s)
+    acc = tl.zeros((BC,), dtype=tl.float32)
+    for j in tl.static_range(4):
+        sj = (((s >> (16 * j)) & 0xFFFF).to(tl.int32) << 16).to(tl.float32, bitcast=True)      # bf16 bits -> fp32
+        wj = (((w >> (16 * j)) & 0xFFFF).to(tl.int32) << 16).to(tl.float32, bitcast=True)
+        acc += sj * wj
     tl.store(y_ptr + b * CC + c, (acc * tl.sigmoid(acc)).to(tl.bfloat16))
 
 
 def conv1d_decode_strided(x, xs, B, conv_state, weight):
     CC, KK = weight.shape
+    assert KK == K and CC % 1024 == 0
     y = torch.empty(B, CC, device=x.device, dtype=x.dtype)
-    BC, nw = SLOT_CFG["conv_decode"]
-    _conv_decode_kernel[(triton.cdiv(CC, BC), B)](x, conv_state, weight, y, xs, CC=CC, KK=KK, BC=BC, num_warps=nw)
+    BC, nw = SLOT_CFG["conv_decode"] or ((1024, 4) if B < 128 else (512, 2))
+    _conv_decode_kernel[(CC // BC, B)](x.view(torch.int16), conv_state.view(torch.int64), weight.view(torch.int64), y, xs,
+                                       CC=CC, BC=BC, num_warps=nw)
     return y
 
 

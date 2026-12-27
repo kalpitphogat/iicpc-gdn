@@ -109,7 +109,7 @@ def _wy_scan(qkv_ptr, t_ptr, at_ptr, f_ptr, cd_ptr, o_ptr, s_ptr, T, NC,
         o = tl.dot(q, Sd) * tl.load(fb)[:, None] + tl.dot(at, vn.to(at.dtype))
         S = S * tl.load(cd_ptr + c) + tl.dot(tl.trans(k), (vn * tl.load(fb + 3 * BT)[:, None]).to(DT))
         tl.store(o_ptr + ((bi * T + t[:, None]).to(tl.int64) * HH + h) * DD + vd[None, :], o.to(tl.bfloat16), mask=tm)
-    tl.store(s_ptr + bh.to(tl.int64) * DD * DD + d[:, None] * DD + vd[None, :], S)
+    tl.store(s_ptr + bh.to(tl.int64) * DD * DD + d[:, None] * DD + vd[None, :], S.to(s_ptr.dtype.element_ty))
 
 
 CFG = {True: dict(BT=32, BV=32, pw=2, sw=4, ss=3),       # Ampere and newer (swept on an RTX 4060 Ti)
