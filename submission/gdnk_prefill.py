@@ -14,8 +14,9 @@ H, D = 16, 128
 
 @triton.jit
 def _wy_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr, t_ptr, at_ptr, f_ptr, cd_ptr, tmp_ptr, T, NC, AS,
-             HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, NB: tl.constexpr):
-    """Per (chunk, head): row factors f = [q scale e^gc | beta | beta e^gc k scale | e^(gc_last-gc) k scale], attn, T."""
+             HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, NB: tl.constexpr, NK: tl.constexpr = False):
+    """Per (chunk, head): row factors f = [q scale e^gc | beta | beta e^gc k scale | e^(gc_last-gc) k scale], attn, T.
+    NK: the k scale is a fifth row instead of a factor of rows 3 and 4 (the scan then works on unit k)."""
     ic = tl.program_id(0)
     bh = tl.program_id(1)
     bi, h = bh // HH, bh % HH
@@ -47,12 +48,17 @@ def _wy_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr, t_ptr, at_ptr, f_ptr, cd_
     c = (bh * NC + ic).to(tl.int64)
     mb = c * BT * BT + r[:, None] * BT + r[None, :]
     tl.store(at_ptr + mb, (qk * decay).to(at_ptr.dtype.element_ty))
-    fb = f_ptr + c * 4 * BT + r
+    fb = f_ptr + c * (5 if NK else 4) * BT + r
     eg = tl.exp(gc)
     tl.store(fb, nq * eg)
     tl.store(fb + BT, beta)
-    tl.store(fb + 2 * BT, beta * eg * nk)
-    tl.store(fb + 3 * BT, tl.exp(gl - gc) * nk)
+    if NK:
+        tl.store(fb + 2 * BT, beta * eg)
+        tl.store(fb + 3 * BT, tl.exp(gl - gc))
+        tl.store(fb + 4 * BT, nk)
+    else:
+        tl.store(fb + 2 * BT, beta * eg * nk)
+        tl.store(fb + 3 * BT, tl.exp(gl - gc) * nk)
     tl.store(cd_ptr + c, tl.exp(gl))
     L = tl.where(r[:, None] > r[None, :], kk * beta[:, None] * decay, 0.0)
     # Inverse of I + L. The NB diagonal 16 x 16 blocks are inverted together by row substitution (fp32); with
@@ -81,8 +87,9 @@ def _wy_prep(qkv_ptr, a_ptr, b_ptr, alog_ptr, dtb_ptr, t_ptr, at_ptr, f_ptr, cd_
 
 @triton.jit
 def _wy_scan(qkv_ptr, t_ptr, at_ptr, f_ptr, cd_ptr, o_ptr, s_ptr, T, NC,
-             HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, BV: tl.constexpr, DT: tl.constexpr):
-    """Per (head, block of value columns), sequential over chunks. DT: operand type of the products with the state."""
+             HH: tl.constexpr, DD: tl.constexpr, BT: tl.constexpr, BV: tl.constexpr, DT: tl.constexpr, NK: tl.constexpr = False):
+    """Per (head, block of value columns), sequential over chunks. DT: operand type of the products with the state.
+    NK: scale k to unit length first. fp16 needs it: k scale is up to 1000 for a tiny k, and v' times that can pass 65504."""
     pv = tl.program_id(0)
     bh = tl.program_id(1)
     bi, h = bh // HH, bh % HH
@@ -96,10 +103,13 @@ def _wy_scan(qkv_ptr, t_ptr, at_ptr, f_ptr, cd_ptr, o_ptr, s_ptr, T, NC,
         tm = (t < T)[:, None]
         base = qkv_ptr + (bi * T + t[:, None]).to(tl.int64) * CC + h * DD
         q = tl.load(base + d[None, :], mask=tm, other=0.0).to(DT)
-        k = tl.load(base + HH * DD + d[None, :], mask=tm, other=0.0).to(DT)
-        v = tl.load(base + 2 * HH * DD + vd[None, :], mask=tm, other=0.0).to(tl.float32)
         c = (bh * NC + ic).to(tl.int64)
-        fb = f_ptr + c * 4 * BT + r
+        fb = f_ptr + c * (5 if NK else 4) * BT + r
+        k = tl.load(base + HH * DD + d[None, :], mask=tm, other=0.0)
+        if NK:
+            k = k.to(tl.float32) * tl.load(fb + 4 * BT)[:, None]
+        k = k.to(DT)
+        v = tl.load(base + 2 * HH * DD + vd[None, :], mask=tm, other=0.0).to(tl.float32)
         mb = c * BT * BT + r[:, None] * BT + r[None, :]
         Ti = tl.load(t_ptr + mb)
         at = tl.load(at_ptr + mb)
@@ -121,6 +131,7 @@ def gdn_prefill_wy(qkv, a, b, ab_stride, A_log, dt_bias, S, mat=None, dt=None, c
     mat: storage type of T and attn; dt: operand type of the products with the state. Both are bf16, or fp16 on GPUs without bf16 tensor cores."""
     new = torch.cuda.get_device_capability(qkv.device) >= (8, 0)
     c = {**CFG[new], **(cfg or {})}
+    norm_k = not new                                                    # fp16 operands (see _wy_scan)
     mat, dt = mat or (torch.bfloat16 if new else torch.float16), dt or (tl.bfloat16 if new else tl.float16)
     B, T, _ = qkv.shape
     BT, dev = c["BT"], qkv.device
@@ -129,11 +140,11 @@ def gdn_prefill_wy(qkv, a, b, ab_stride, A_log, dt_bias, S, mat=None, dt=None, c
     Ti = torch.empty(n, BT, BT, device=dev, dtype=mat)
     at = torch.empty_like(Ti)
     tmp = torch.empty(n, BT, BT, device=dev, dtype=torch.float32)
-    f = torch.empty(n, 4, BT, device=dev, dtype=torch.float32)
+    f = torch.empty(n, 5 if norm_k else 4, BT, device=dev, dtype=torch.float32)
     cd = torch.empty(n, device=dev, dtype=torch.float32)
     _wy_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, Ti, at, f, cd, tmp, T, NC, ab_stride,
-                          HH=H, DD=D, BT=BT, NB=BT // 16, num_warps=c["pw"], num_stages=1)
+                          HH=H, DD=D, BT=BT, NB=BT // 16, NK=norm_k, num_warps=c["pw"], num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
-    _wy_scan[(D // c["BV"], B * H)](qkv, Ti, at, f, cd, o, S, T, NC, HH=H, DD=D, BT=BT, BV=c["BV"], DT=dt,
+    _wy_scan[(D // c["BV"], B * H)](qkv, Ti, at, f, cd, o, S, T, NC, HH=H, DD=D, BT=BT, BV=c["BV"], DT=dt, NK=norm_k,
                                     num_warps=c["sw"], num_stages=c["ss"])
     return o
