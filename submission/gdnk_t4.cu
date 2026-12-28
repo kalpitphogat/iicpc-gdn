@@ -1,4 +1,5 @@
-// Candidates for Turing GPUs (compute capability 7.5, e.g. a Tesla T4): NOT the default path, see gdnk_t4.py.
+// Kernels for Turing GPUs (compute capability 7.5, e.g. a Tesla T4), see gdnk_t4.py.
+//   t4_prep : first stage of gdn_prefill (_wy_prep in gdnk_prefill.py) for chunks of 16 tokens.
 //   t4_scan : second stage of gdn_prefill (_wy_scan in gdnk_prefill.py) on the fp16 tensor cores. Triton's tl.dot does not use them there.
 //   t4_gemv : batch-1 int8 matrix-vector product with 16-byte loads and two-way integer dot products (dp2a) instead of byte loads.
 // gdnk_t4.ptx is this file compiled for sm_75 (study/build_t4_ptx.sh); the driver compiles it further, so no nvcc is needed at run time.
@@ -178,6 +179,99 @@ FN void scan_body(const u16* qkv, const u16* Tm, const u16* At, const float* F, 
   }
 }
 
+// ------------------------------------------------------------------------------------------------ gdn_prefill, stage 1
+// One block of 2 warps per (chunk of 16 tokens, head): unit q and k (fp16) go to shared memory, warp 0 forms k k', warp 1 q k' on the tensor
+// cores (fp32 accumulation); then attn, the row factors F, and T = (I + L)^-1 by forward substitution, one thread per column.
+struct alignas(16) Prep { u32 q[BT][D / 2], k[BT][D / 2]; float nq[BT], nk[BT], g[BT], gc[BT], beta[BT], L[BT][BT], X[BT][BT]; };
+
+template <bool BF>
+FN void prep_body(const u16* qkv, const u16* a, const u16* b, const float* Alog, const float* dtb, u16* Tm, u16* At, float* F, float* Cd,
+                  int T, int NCH, int AS, Prep& m) {
+  const int t = tid(), w = t >> 5, l = t & 31, g4 = l >> 2, e2 = (l & 3) * 2, r8 = l & 7, mt = l >> 3, pc = t & 15, hw = t >> 4;
+  const int ic = bx(), bh = by(), bi = bh / H, h = bh % H;
+  const size_t c = (size_t)bh * NCH + ic;
+  uint4 x[8];
+  UNROLL for (int i = 0; i < 8; i++) {                                     // rows 4 i + hw: tokens of q for i < 4, of k after that
+    const int tok = ic * BT + 4 * (i & 3) + hw;
+    x[i] = tok < T ? *(const uint4*)(qkv + ((size_t)bi * T + tok) * C + (i < 4 ? 0 : H * D) + h * D + 8 * pc) : make_uint4(0u, 0u, 0u, 0u);
+  }
+  if (t < BT) {
+    const int tok = ic * BT + t;
+    float g = 0.f, be = 0.f;
+    if (tok < T) {
+      const float av = val<BF>(a[((size_t)bi * T + tok) * AS + h]) + dtb[h], bv = val<BF>(b[((size_t)bi * T + tok) * AS + h]);
+      g = -expf(Alog[h]) * (av > 20.f ? av : logf(1.f + expf(av)));
+      be = 1.f / (1.f + expf(-bv));
+    }
+    m.g[t] = g;
+    m.beta[t] = be;
+  }
+  UNROLL for (int i = 0; i < 8; i++) {
+    float v[8], s = 0.f;
+    UNROLL for (int j = 0; j < 8; j++) {
+      const u32 y = (&x[i].x)[j >> 1];
+      v[j] = val<BF>((j & 1) ? y >> 16 : y & 0xffffu);
+      s += v[j] * v[j];
+    }
+    s += shfl(s, 8); s += shfl(s, 4); s += shfl(s, 2); s += shfl(s, 1);
+    const float n = 1.f / sqrtf(s + 1e-6f);
+    const int j = 4 * (i & 3) + hw;
+    uint4 y;
+    UNROLL for (int p = 0; p < 4; p++) (&y.x)[p] = pack(f2h(v[2 * p] * n), f2h(v[2 * p + 1] * n));
+    *(uint4*)((i < 4 ? m.q : m.k)[j] + 4 * pc) = y;
+    if (pc == 0) (i < 4 ? m.nq : m.nk)[j] = n;
+  }
+  bsync();
+  if (t < BT) {
+    float s = 0.f;
+    UNROLL for (int j = 0; j < BT; j++) s += j <= t ? m.g[j] : 0.f;
+    m.gc[t] = s;
+  }
+  float A[2][4];
+  UNROLL for (int n = 0; n < 2; n++) UNROLL for (int i = 0; i < 4; i++) A[n][i] = 0.f;
+  const int at = ((mt & 1) * 8 + r8) * D + (mt >> 1) * 8;
+  UNROLL for (int kk = 0; kk < D / 16; kk++) {
+    u32 p[4], y[4];
+    ldm(y, HP(m.k) + at + 16 * kk);                                        // k by rows is also k' by columns, the right operand
+    if (w) ldm(p, HP(m.q) + at + 16 * kk);
+    else { UNROLL for (int i = 0; i < 4; i++) p[i] = y[i]; }
+    mma(A[0], p, y[0]); mma(A[1], p, y[1]);
+    mma(A[0], p + 2, y[2]); mma(A[1], p + 2, y[3]);
+  }
+  bsync();
+  UNROLL for (int n = 0; n < 2; n++) UNROLL for (int i = 0; i < 4; i += 2) {
+    const int r = g4 + (i >> 1) * 8, cl = 8 * n + e2;
+    const float g0 = m.gc[r];
+    const float d0 = r >= cl ? expf(g0 - m.gc[cl]) : 0.f, d1 = r >= cl + 1 ? expf(g0 - m.gc[cl + 1]) : 0.f;
+    if (w) *(u32*)(At + c * BT * BT + r * BT + cl) = pack(f2h(A[n][i] * d0 * 0.08838834764831845f), f2h(A[n][i + 1] * d1 * 0.08838834764831845f));
+    else {
+      const float be = m.beta[r];
+      m.L[r][cl] = r > cl ? A[n][i] * be * d0 : 0.f;
+      m.L[r][cl + 1] = r > cl + 1 ? A[n][i + 1] * be * d1 : 0.f;
+    }
+  }
+  if (t < BT) {
+    const float gc = m.gc[t], gl = m.gc[BT - 1], eg = expf(gc), be = m.beta[t];
+    float* f = F + c * FR * BT + t;
+    f[0] = m.nq[t] * 0.08838834764831845f * eg;
+    f[BT] = be;
+    f[2 * BT] = be * eg;
+    f[3 * BT] = expf(gl - gc);
+    f[4 * BT] = m.nk[t];
+    if (t == 0) Cd[c] = expf(gl);
+  }
+  bsync();
+  if (t < BT) {
+    u16* To = Tm + c * BT * BT + t;
+    for (int r = 0; r < BT; r++) {
+      float s = r == t ? 1.f : 0.f;
+      for (int j = t; j < r; j++) s -= m.L[r][j] * m.X[t][j];
+      m.X[t][r] = s;
+      To[r * BT] = (u16)f2h(s);
+    }
+  }
+}
+
 // ------------------------------------------------------------------------------------------------ int8 matrix-vector product
 // y = SM (W * scales) x for x of fp16, W int8 [N, K], one fp16 scale per row and 64 columns; N % 8 == 0, K % 512 == 0. One warp per block and
 // 8 rows; a lane owns 16 neighbouring columns per step of 512, so a row is read in whole 512-byte pieces. The lane's 16 values of x become 16-bit
@@ -229,6 +323,14 @@ FN void gemv_body(const u16* x, const uint4* W, const u16* sw, u16* y, int K, fl
   }
 SCAN(t4_scan_bf16, true)
 SCAN(t4_scan_fp16, false)
+#define PREP(name, BF)                                                                                                             \
+  extern "C" __global__ void __launch_bounds__(64, 6) name(const u16* qkv, const u16* a, const u16* b, const float* Alog,           \
+      const float* dtb, u16* Tm, u16* At, float* F, float* Cd, int T, int NCH, int AS) {                                           \
+    __shared__ Prep m;                                                                                                             \
+    prep_body<BF>(qkv, a, b, Alog, dtb, Tm, At, F, Cd, T, NCH, AS, m);                                                             \
+  }
+PREP(t4_prep_bf16, true)
+PREP(t4_prep_fp16, false)
 extern "C" __global__ void __launch_bounds__(32, 16) t4_gemv(const u16* x, const uint4* W, const u16* sw, u16* y, int K, float SM) {
   gemv_body(x, W, sw, y, K, SM);
 }

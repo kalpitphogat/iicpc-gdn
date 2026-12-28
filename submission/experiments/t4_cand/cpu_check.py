@@ -1,7 +1,7 @@
 """CPU checks of the fp16 path and of the T4 candidates (gdnk_t4.py), without a GPU: python cpu_check.py [part ...]
 Needs torch, triton 3.6, numpy < 2.4 and g++ (C++20). The parts are independent and can run at the same time.
 
-scan      t4_scan (gdnk_t4.cu in the emulator, after _wy_prep in Triton's interpreter) against the reference: both input types, both state types,
+scan      t4_prep and t4_scan (gdnk_t4.cu in the emulator) against the reference: both input types, both state types,
           tiny keys, random schedules bitwise equal
 faults    the same kernel with one line broken on purpose: every fault must be noticed
 gemv      t4_gemv (emulator), _gemv_words (interpreter, plain integer arithmetic) and _gemv_w8 against fp64
@@ -36,7 +36,7 @@ def build(edit=None):
     subprocess.run(["g++", "-O2", "-march=native", "-std=c++20", "-shared", "-fPIC", "-DT4_EMU", f"-I{d}/experiments/t4_cand",
                     f"{d}/experiments/t4_cand/emu.cpp", "-o", f"{d}/emu.so"], check=True)
     lib = ctypes.CDLL(f"{d}/emu.so")
-    lib.emu_scan.restype = lib.emu_gemv.restype = ctypes.c_char_p
+    lib.emu_scan.restype = lib.emu_prep.restype = lib.emu_gemv.restype = ctypes.c_char_p
     return lib
 
 
@@ -48,6 +48,8 @@ def emulated(lib, seed=1):
     def launch(name, grid, threads, a):
         if name == "t4_gemv":
             e = lib.emu_gemv(ptr(a[0]), ptr(a[1]), ptr(a[2]), ptr(a[3]), grid[0] * 8, a[4], ctypes.c_float(a[5]))
+        elif name.startswith("t4_prep"):
+            e = lib.emu_prep(*(ptr(t) for t in a[:9]), grid[1], a[9], a[10], a[11], int(name.endswith("bf16")), seed)
         else:
             e = lib.emu_scan(*(ptr(t) for t in a[:7]), grid[1] // 16, a[7], a[8], a[9], int(name.endswith("bf16")), seed)
         if e:
@@ -56,7 +58,7 @@ def emulated(lib, seed=1):
 
 
 def use(lib=None, seed=1, **opt):
-    X.OPT.update(dict(scan="triton", gemv="bytes", b1_fp16=(), gate="torch"), **opt)
+    X.OPT.update(dict(prep="triton", attn="split", scan="triton", gemv="bytes", b1_fp16=(), gate="torch"), **opt)
     X._mod = {"emulator": True}
     if lib is not None:
         X._launch = emulated(lib, seed)
@@ -102,14 +104,14 @@ def against_reference(name, x, sdt=F32):
 
 def part_scan():
     lib = build()
-    use(lib, scan="ptx")
+    use(lib, prep="ptx", scan="ptx")
     for B, T, ty, sdt, kind in [(1, 1, HF, F32, "normal"), (1, 16, BF, F32, "normal"), (2, 37, HF, HF, "normal"), (1, 64, BF, F32, "normal"),
                                 (1, 96, HF, F32, "correlated"), (1, 40, HF, F32, "tiny k"), (1, 40, BF, F32, "tiny k"), (1, 20, HF, F32, "zero k"), (1, 200, HF, F32, "normal")]:
         against_reference(f"scan {B}x{T} {str(ty)[6:]} state {str(sdt)[6:]} {kind}", inputs(B, T, ty, kind), sdt)
     x = inputs(1, 50, HF)
     first = None
     for seed in range(1, 7):
-        use(lib, seed, scan="ptx")
+        use(lib, seed, prep="ptx", scan="ptx")
         r = prefill(x)
         first = first or r
         if not all(torch.equal(u, v) for u, v in zip(r, first)):

@@ -141,11 +141,12 @@ def gdn_prefill_wy(qkv, a, b, ab_stride, A_log, dt_bias, S, mat=None, dt=None, c
     n = B * H * NC
     Ti = torch.empty(n, BT, BT, device=dev, dtype=mat)
     at = torch.empty_like(Ti)
-    tmp = torch.empty(n, BT, BT, device=dev, dtype=torch.float32)
     f = torch.empty(n, 5 if norm_k else 4, BT, device=dev, dtype=torch.float32)
     cd = torch.empty(n, device=dev, dtype=torch.float32)
-    _wy_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, Ti, at, f, cd, tmp, T, NC, ab_stride,
-                          HH=H, DD=D, BT=BT, NB=BT // 16, NK=norm_k, num_warps=c["pw"], num_stages=1)
+    if not (norm_k and gdnk_t4.prep(qkv, a, b, A_log, dt_bias, Ti, at, f, cd, T, NC, ab_stride, BT)):
+        tmp = torch.empty(n, BT, BT, device=dev, dtype=torch.float32)
+        _wy_prep[(NC, B * H)](qkv, a, b, A_log, dt_bias, Ti, at, f, cd, tmp, T, NC, ab_stride,
+                              HH=H, DD=D, BT=BT, NB=BT // 16, NK=norm_k, num_warps=c["pw"], num_stages=1)
     o = torch.empty(B, T, H, D, device=dev, dtype=qkv.dtype)
     if norm_k and gdnk_t4.OPT["scan"] != "triton" and gdnk_t4.scan(qkv, Ti, at, f, cd, o, S, T, NC, BT):
         return o

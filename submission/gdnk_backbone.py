@@ -373,7 +373,9 @@ class Backbone:
         q = torch.empty(M, NH, HD, device=proj.device, dtype=proj.dtype)
         _attn_prep_kernel[(M, NH + NKV)](proj, PS, L["qn"], L["kn"], self.inv_freq, st.pos, q, st.kc[i], st.vc[i],
                                          st.ML, max(T, 1), d.eps, NH=NH, NKV=NKV, HD=HD, RD=d.rotary_dim, num_warps=4)
-        if T == 0:
+        if T == 0 and self.fp16 and gdnk_t4.OPT["attn"] == "blas":
+            o = gdnk_t4.attn_decode(q, st.kc[i], st.vc[i], st.pos, proj, HD ** -0.5)
+        elif T == 0:
             o = torch.empty(B, NH * HD, device=proj.device, dtype=proj.dtype)
             _attn_decode_split[(B, NKV, st.ns)](q, st.kc[i], st.vc[i], st.pos, st.pm, st.pl, st.pa, st.ML, st.ns,
                                                 HD ** -0.5, NH=NH, NKV=NKV, HD=HD, CH=ATTN_CH, BN=32, num_warps=4)

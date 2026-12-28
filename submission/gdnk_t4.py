@@ -1,5 +1,6 @@
 """Kernels for GPUs without bf16 tensor cores (compute capability < 8.0, e.g. a Tesla T4). tools/t4_round2.py checks and times the variants.
 
+    OPT["prep"]     "triton" (_wy_prep of gdnk_prefill.py) or "ptx" (t4_prep of gdnk_t4.cu)
     OPT["scan"]     "triton"  _wy_scan of gdnk_prefill.py
                     "split"   the same scan with the state in two key halves (_wy_scan_split); idea: the public technical report of
                               github.com/AuraFamerCode/gdn-kernel-challenge, own implementation
@@ -9,6 +10,7 @@
                     "ptx"     t4_gemv of gdnk_t4.cu: 16-byte loads, dp2a, no exchange between lanes until the end
     OPT["b1_fp16"]  weight shapes (rows, columns) that batch-1 decode multiplies in fp16 with cuBLAS instead of int8
     OPT["gate"]     "torch" or "fused": the output gate of prefill attention in one kernel instead of four
+    OPT["attn"]     "split" (Triton, gdnk_backbone.py) or "blas": decode attention with batched fp16 products on the tensor cores
 
 gdnk_t4.ptx is gdnk_t4.cu compiled ahead of time for sm_75 (PTX, finished by the driver), so no nvcc is needed. If it cannot be loaded, the
 functions here return None and the caller takes the Triton path.
@@ -21,7 +23,7 @@ import triton
 import triton.language as tl
 
 H, D = 16, 128
-OPT = dict(scan="ptx", gemv="ptx", b1_fp16=(), gate="fused")     # the fastest of each on a Tesla T4
+OPT = dict(prep="ptx", scan="ptx", gemv="ptx", b1_fp16=(), gate="fused", attn="blas")     # the fastest of each on a Tesla T4
 GEMV = {False: (32, 4, 2), True: (32, 4, 2)}            # "words": (rows per program, warps, stages) for layer weights / the LM head
 SPLIT = dict(BV=32, sw=4, ss=1)                          # "split": value columns per program, warps, stages
 _mod = None                                              # {kernel name: handle}; {} after a failed load
@@ -39,7 +41,7 @@ def _kernels():
             cuda, m, got = ctypes.CDLL("libcuda.so.1"), ctypes.c_void_p(), {}
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gdnk_t4.ptx"), "rb") as f:
                 e = cuda.cuModuleLoadData(ctypes.byref(m), ctypes.c_char_p(f.read() + b"\0"))
-            for n in ("t4_scan_bf16", "t4_scan_fp16", "t4_gemv"):
+            for n in ("t4_prep_bf16", "t4_prep_fp16", "t4_scan_bf16", "t4_scan_fp16", "t4_gemv"):
                 got[n] = ctypes.c_void_p()
                 e = e or cuda.cuModuleGetFunction(ctypes.byref(got[n]), m, n.encode())
             if e:
@@ -59,6 +61,15 @@ def _launch(name, grid, threads, args):
     e = _mod["lib"].cuLaunchKernel(_mod[name], u(grid[0]), u(grid[1]), u(1), u(threads), u(1), u(1), u(0), s, p, None)
     if e:
         raise RuntimeError(f"{name}: CUDA error {e}")
+
+
+def prep(qkv, a, b, A_log, dt_bias, Ti, at, f, cd, T, NC, AS, BT):
+    """The first stage, _wy_prep in its NK form. True if it ran."""
+    if OPT["prep"] != "ptx" or BT != 16 or Ti.dtype != torch.float16 or not _kernels():
+        return False
+    _launch("t4_prep_bf16" if qkv.dtype == torch.bfloat16 else "t4_prep_fp16", (NC, cd.numel() // NC), 64,
+            (qkv, a, b, A_log, dt_bias, Ti, at, f, cd, T, NC, AS))
+    return True
 
 
 def scan(qkv, Ti, at, f, cd, o, S, T, NC, BT):
@@ -195,3 +206,15 @@ def gate(out, proj, T):
     BH = 2
     _gate_kernel[(B * T, NH // BH)](out, out.stride(0), out.stride(1), out.stride(2), proj, proj.shape[1], o, T, NH=NH, HD=HD, BH=BH, num_warps=4)
     return o
+
+
+def attn_decode(q, K, V, pos, proj, scale):
+    """Decode attention of one token per sequence with cuBLAS (fp16 tensor cores; Triton's dots do not use them here).
+    q [B, NH, HD]; K, V [B, NKV, ML, HD], valid up to and including position pos (a tensor, so a captured graph stays right)."""
+    B, NH, HD = q.shape
+    ML = K.shape[2]
+    k, v = K.view(-1, ML, HD), V.view(-1, ML, HD)
+    s = torch.bmm((q * scale).view(k.shape[0], -1, HD), k.transpose(1, 2)).float()
+    s = s.masked_fill_(torch.arange(ML, device=q.device) > pos, float("-inf"))
+    o = torch.bmm(torch.softmax(s, -1).to(v.dtype), v)
+    return gate(o.view(B, NH, 1, HD), proj, 1)
