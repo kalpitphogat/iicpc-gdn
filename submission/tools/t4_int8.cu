@@ -45,16 +45,31 @@ FN void body(const uint4* X, const float* XS, const uint4* W, const u16* WS, u16
   if (NG > 1) fetch(1);
   for (int g = 0; g < NG; g++) {
     __syncthreads();
+#ifndef NOPUT
     if (g + 1 < NG) put(g + 1);
+#endif
+#ifndef NOFETCH
     if (g + 2 < NG) fetch(g + 2);
+#endif
     const Buf<WM>& b = m[g & 1];
     int s[4][8][2];
     UNROLL for (int i = 0; i < 4; i++) UNROLL for (int j = 0; j < 8; j++) s[i][j][0] = s[i][j][1] = 0x4b400000;
     UNROLL for (int k = 0; k < 4; k++) {
       u32 a[4], c[8];
       ldm(a, b.a[32 * w + l] + 4 * k); ldm(c, b.b[l] + 4 * k); ldm(c + 4, b.b[32 + l] + 4 * k);
-      UNROLL for (int i = 0; i < 4; i++) UNROLL for (int j = 0; j < 8; j++) mma8(s[i][j], a[i], c[j]);
+      UNROLL for (int i = 0; i < 4; i++) UNROLL for (int j = 0; j < 8; j++) 
+#ifndef NOMMA
+      mma8(s[i][j], a[i], c[j]);
+#else
+      s[i][j][0] ^= a[i] & c[j];
+#endif
     }
+#ifdef NOACC
+    UNROLL for (int i = 0; i < 4; i++) UNROLL for (int j = 0; j < 8; j++) acc[i][j][0] = __int_as_float(__float_as_int(acc[i][j][0]) ^ s[i][j][0] ^ s[i][j][1]);
+  }
+  {
+    const Buf<WM>& b = m[0]; int s[4][8][2] = {};
+#endif
     float sa[4], sb[8][2];
     UNROLL for (int i = 0; i < 4; i++) sa[i] = b.sa[32 * w + 8 * i + (l >> 2)];
     UNROLL for (int j = 0; j < 8; j++) { const float2 q = *(const float2*)(b.sb + 8 * j + 2 * (l & 3)); sb[j][0] = q.x; sb[j][1] = q.y; }

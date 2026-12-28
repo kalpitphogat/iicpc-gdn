@@ -110,7 +110,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <div class="foot"><span>Share of GPU time on the RTX 4060 Ti (PyTorch profiler)</span><span>9</span></div></div>
 
 <div class="s"><h2>How we checked correctness</h2>
-<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured about 472,000 positions of WikiText with random batch shapes: 98.5% top-1 on the RTX 4060 Ti, and 99.2% on 58,000 positions on the T4.</li>
+<ul><li><b>Large samples:</b> the development set has only 1,712 positions, so we also measured about 472,000 positions of WikiText with random batch shapes: 98.5% top-1 on the RTX 4060 Ti, and 99.8% on 127,000 positions on the T4.</li>
 <li><b>Several kinds of text,</b> about 24,600 positions each: the organizers' sample text 98.6%, WikiText 98.7%, source code 98.9%.</li>
 <li><b>Random shapes:</b> more than 2,000 rounds over all five kernels against the reference, with no failure.</li>
 <li><b>Size limits:</b> 256 decode steps from a 1-token prompt, and batch 64 &times; 4096 tokens.</li>

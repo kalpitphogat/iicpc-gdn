@@ -566,6 +566,7 @@ Larger test of this exact code: about 472,000 WikiText positions with random bat
 | cuBLAS loop for the T4 state pass | slower than Triton | many small launches | NOTES.md |
 | replaying short prefills as CUDA graphs | at most 1.05x | the kernels themselves take most of the time | 27 December |
 | the first two gdn_prefill versions in CUDA C++ for the T4 | 0.6–0.7x and 0.8–0.9x of the Triton version | the third one (state in registers, inputs loaded ahead) is 2x faster and is used | 27–28 December |
+| int8 matrix products on the T4 in CUDA C++ | 2.2x slower than cuBLAS fp16 (351 against 161 ms per 4,096-token prompt) | it waits for memory; even without any loading it would be only 1.2x faster | 29 December |
 | all-bf16 backbone prefill (old design) | 98.7% vs 98.9% | a bit less accurate | NOTES.md |
 
 ---
