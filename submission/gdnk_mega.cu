@@ -81,6 +81,7 @@ struct Smem {
 #else
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
+#include <cuda_fp16.h>
 #define FN __device__ __forceinline__
 #define UNROLL _Pragma("unroll")
 #ifndef MEGA_EVICT_FIRST
@@ -128,6 +129,7 @@ FN float warp_sum(float v) { UNROLL for (int o = 16; o; o >>= 1) v += __shfl_xor
 FN float warp_max(float v) { UNROLL for (int o = 16; o; o >>= 1) v = fmaxf(v, __shfl_xor_sync(~0u, v, o)); return v; }
 FN u32 f2b(float f) { return __bfloat16_as_ushort(__float2bfloat16(f)); }
 FN float h2f(u16 h) { return __half2float(__ushort_as_half(h)); }
+FN u16 f2h(float f) { return __half_as_ushort(__float2half_rn(f)); }
 FN float asf(u32 v) { return __uint_as_float(v); }
 FN u32 asu(float v) { return __float_as_uint(v); }
 FN u32 perm(u32 a, u32 b, u32 s) { return __byte_perm(a, b, s); }
@@ -724,7 +726,7 @@ FN void step_body(const Params& P, Smem& s, char* sink) {
   if (P.vocab) {
     int v0, v1;
     block_slice(P.vocab, v0, v1);
-    gemv<HID, 4, false>(s, P.head_w, P.head_s, 0, v0, v1, none, [&](int u, int m, const float* a) { if (lane < m) P.logits[u + lane] = (u16)f2b(a[lane]); });
+    gemv<HID, 4, false>(s, P.head_w, P.head_s, 0, v0, v1, none, [&](int u, int m, const float* a) { if (lane < m) P.logits[u + lane] = f2h(a[lane]); });
   }
   prof(P, op, 1);
 #undef EP

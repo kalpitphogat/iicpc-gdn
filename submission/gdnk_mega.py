@@ -122,9 +122,9 @@ class MegaB1:
             raise RuntimeError(f"gdnk_mega launch failed: {'the grid does not fit on the GPU' if e == -1 else f'error {e}'}")
 
     def step(self, st, flush):
-        """One decode step: reads st.ids, updates every state of st, returns the logits [1, vocab] (bf16, a new tensor)."""
+        """One decode step: reads st.ids, updates every state of st, returns the logits [1, vocab] (fp16, a new tensor)."""
         c = self.bind(st)[bool(flush)]
-        logits = torch.empty(1, c.vocab, device=self.dev, dtype=torch.bfloat16)
+        logits = torch.empty(1, c.vocab, device=self.dev, dtype=torch.float16)
         c.logits = logits.data_ptr()                                       # the launch copies the parameters
         self.launch(c)
         return logits

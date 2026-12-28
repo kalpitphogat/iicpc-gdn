@@ -227,6 +227,10 @@ def _use_fp16(dev):
     return torch.cuda.get_device_capability(dev) < (8, 0)
 
 
+# The logits are fp16: around 16, bf16 has steps of 1/8, so close candidates would tie and the argmax would be arbitrary among them.
+LOGIT_DT = torch.float16
+
+
 class DualWeight:
     """GPUs without bf16 tensor cores: fp16 for cuBLAS GEMMs, int8 for batch-1 decode, which is bound by weight reads."""
 
@@ -234,12 +238,12 @@ class DualWeight:
         self.h, self.q, self.shape = w.half(), QWeight(w), w.shape
 
 
-def mm(x, W, small=False, nx=None):
+def mm(x, W, small=False, nx=None, dt=None):
     """x W^T, result in x's dtype. W: int8 QWeight, or a bf16 / fp16 tensor (cuBLAS). small: decode-size products."""
     if isinstance(W, DualWeight):
         W = W.q if small and x.shape[0] == 1 and tuple(W.shape) not in gdnk_t4.OPT["b1_fp16"] else W.h
     if isinstance(W, QWeight):
-        return matmul(x, W, small, nx)
+        return matmul(x, W, small, nx, dt)
     if W.dtype == x.dtype:
         return F.linear(x, W)
     return F.linear(x.to(W.dtype), W).to(x.dtype)
@@ -416,7 +420,7 @@ class Backbone:
     def triton_step(self, st, flush):
         st.flush = flush
         h = F.embedding(st.ids, self.embed)
-        logits = mm(self._layers(h, st, st.B, 0), self.head, True)
+        logits = mm(self._layers(h, st, st.B, 0), self.head, True, dt=LOGIT_DT)
         st.pos.add_(1)
         if flush:
             st.n.zero_()
@@ -450,7 +454,7 @@ class Backbone:
             sv = st if (b0, b1) == (0, B) else _StateView(st, b0, b1)
             h = F.embedding(input_ids[b0:b1].reshape(-1), self.embed)
             x = self._layers(h, sv, b1 - b0, T)
-            out.append(mm(x.view(b1 - b0, T, -1)[:, -1].contiguous(), self.head, True))
+            out.append(mm(x.view(b1 - b0, T, -1)[:, -1].contiguous(), self.head, True, dt=LOGIT_DT))
         st.pos.fill_(T)
         return out[0] if len(out) == 1 else torch.cat(out)
 

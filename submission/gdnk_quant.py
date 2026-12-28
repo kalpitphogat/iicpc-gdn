@@ -154,7 +154,7 @@ def _gemm_w8(x_ptr, w_ptr, sw_ptr, y_ptr, M, N, SM, nx_ptr, K: tl.constexpr, G: 
             for j in tl.static_range(PL):
                 at = nx_ptr.to(tl.int64) + (i * PL + j).to(tl.int64) * 4096 + tl.arange(0, 128) * 32
                 tl.inline_asm_elementwise("prefetch.global.L2 [$1]; mov.b32 $0, 0;", "=r,l", [at], dtype=tl.int32, is_pure=False, pack=1)
-    tl.store(y_ptr + m[:, None] * N + n[None, :], (acc * SM).to(tl.bfloat16), mask=mm[:, None] & mn[None, :])
+    tl.store(y_ptr + m[:, None] * N + n[None, :], (acc * SM).to(y_ptr.dtype.element_ty), mask=mm[:, None] & mn[None, :])
 
 
 @triton.jit
@@ -177,10 +177,11 @@ def quantize(x):
     return y
 
 
-def matmul(x, W, small, nx=None):
-    """x [M, K] (bf16, or Q8 when not small) times a QWeight -> [M, N] bf16. small: decode or last-token products."""
+def matmul(x, W, small, nx=None, dt=None):
+    """x [M, K] (bf16, or Q8 when not small) times a QWeight -> [M, N] bf16. small: decode or last-token products.
+    dt: another output type (small products only)."""
     M, N, K = x.shape[0], W.N, W.K
-    y = torch.empty(M, N, device=x.device, dtype=torch.bfloat16 if isinstance(x, Q8) else x.dtype)
+    y = torch.empty(M, N, device=x.device, dtype=dt or (torch.bfloat16 if isinstance(x, Q8) else x.dtype))
     if not small:
         if not isinstance(x, Q8):
             x = quantize(x)
