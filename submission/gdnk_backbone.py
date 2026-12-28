@@ -384,7 +384,7 @@ class Backbone:
             if self.fp16:                                               # no flash attention there, and the memory-efficient
                 K, V = (t.repeat_interleave(NH // NKV, dim=1) for t in (K, V))      # kernel needs as many K, V heads as q heads
             out = F.scaled_dot_product_attention(qh, K, V, is_causal=True, enable_gqa=not self.fp16, scale=HD ** -0.5)
-            if self.fp16 and gdnk_t4.OPT["gate"] == "fused":            # candidate, off by default
+            if self.fp16 and gdnk_t4.OPT["gate"] == "fused":
                 return mm(gdnk_t4.gate(out, proj, T), L["o"], st.small)
             gate = proj[:, :NH * 2 * HD].unflatten(1, (NH, 2 * HD))[:, :, HD:]
             o = (out.transpose(1, 2).reshape(M, NH, HD) * torch.sigmoid(gate)).reshape(M, NH * HD)

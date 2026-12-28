@@ -190,7 +190,7 @@ def matmul(x, W, small, nx=None):
         return y
     head = N > 65536
     if M == 1:
-        if x.dtype == torch.float16 and gdnk_t4.OPT["gemv"] != "bytes" and gdnk_t4.gemv(x, W, y):               # candidates, off by default
+        if x.dtype == torch.float16 and gdnk_t4.OPT["gemv"] != "bytes" and gdnk_t4.gemv(x, W, y):
             return y
         BN, nw, ns = CFG["gemv_head" if head else "gemv"]
         _gemv_w8[(triton.cdiv(N, BN),)](x, W.w, W.s, y, N, 1.0 / W.mul, K=K, G=GROUP, BN=BN, num_warps=nw, num_stages=ns)

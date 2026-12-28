@@ -1,5 +1,4 @@
-"""Candidates for GPUs without bf16 tensor cores (compute capability < 8.0, e.g. a Tesla T4). ALL OFF: none has been timed on a T4 yet.
-submission/tools/t4_round2.py checks and times them against the default path.
+"""Kernels for GPUs without bf16 tensor cores (compute capability < 8.0, e.g. a Tesla T4). tools/t4_round2.py checks and times the variants.
 
     OPT["scan"]     "triton"  _wy_scan of gdnk_prefill.py
                     "split"   the same scan with the state in two key halves (_wy_scan_split); idea: the public technical report of
@@ -22,8 +21,8 @@ import triton
 import triton.language as tl
 
 H, D = 16, 128
-OPT = dict(scan="triton", gemv="bytes", b1_fp16=(), gate="torch")
-GEMV = {False: (16, 4, 2), True: (16, 4, 2)}            # "words": (rows per program, warps, stages) for layer weights / the LM head
+OPT = dict(scan="ptx", gemv="ptx", b1_fp16=(), gate="fused")     # the fastest of each on a Tesla T4
+GEMV = {False: (32, 4, 2), True: (32, 4, 2)}            # "words": (rows per program, warps, stages) for layer weights / the LM head
 SPLIT = dict(BV=32, sw=4, ss=1)                          # "split": value columns per program, warps, stages
 _mod = None                                              # {kernel name: handle}; {} after a failed load
 error = None
