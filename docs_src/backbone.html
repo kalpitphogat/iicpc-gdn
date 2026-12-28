@@ -10,7 +10,7 @@
 <li>Each weight row is stored as int8 with one scale per group of 64 columns, chosen among 31 candidates for the least rounding error. Projections that share an input are merged first (<code>qkv|z|b|a</code>, <code>gate|up</code>, <code>q|k|v</code>), so there are 4 products per layer instead of 7&ndash;8.</li>
 <li><b>Prefill:</b> activations are int8 too (one scale per token and group). Int8 tensor-core dots accumulate each group in int32, then in fp32. The kernels that produce the activations write them as int8 directly. The gate and up products of the MLP, silu(gate)&middot;up and the int8 conversion are <b>one kernel</b>, so 59 MB per layer (4,096 tokens) are neither written nor read back.</li>
 <li><b>Decode:</b> activations stay bf16. An int8 value is exact in bf16, so only the weights are approximated. A step reads about half the bytes. While its last blocks run, each product prefetches the start of what the step reads next into L2, so memory keeps working during the small kernels in between. Batch 1 has its own kernel (below), and prompts of up to 32 tokens use these products too.</li>
-<li><b>GPUs without bf16 tensor cores (T4):</b> fp16 weights with cuBLAS for prefill and batched decode, int8 for batch-1 decode.</li>
+<li><b>GPUs without bf16 tensor cores (T4):</b> all activations, convolution states and the KV cache are fp16. Prefill and batched decode multiply fp16 weights with cuBLAS. Batch-1 decode uses int8 weights: a CUDA C++ kernel reads 16 weights per load and multiplies them with 16-bit integers (<code>dp2a</code>). Attention uses the fp16 tensor cores: PyTorch's memory-efficient kernel in prefill, with K and V repeated per query head, and batched cuBLAS products in decode.</li>
 </ul>
 
 <h2>Fused kernels</h2>
@@ -25,7 +25,7 @@
 <p>With 245 launches per step, memory idles at every kernel boundary. A single CUDA C++ kernel therefore runs the whole step, 24 layers and LM head, with one block per SM. Activations pass between blocks as 32-bit words that hold the bf16 value and a step number: a reader waits until the number is right, so no grid-wide barrier is needed. One warp per block prefetches the next weights into L2 meanwhile. Every wait has a timeout. When the model is loaded, the kernel is checked and timed against the Triton decode on a few steps; without <code>nvcc</code>, if the check fails, or if Triton is faster, the Triton decode is used.</p>
 
 <h2>Decode as a CUDA graph</h2>
-<p>Token ids, states, KV cache and a position counter live in fixed GPU buffers. After one eager step, the whole step is recorded twice, with and without the state write-back, and every later step replays one graph (1 kernel at batch 1, 245 in the Triton decode; the baseline step launches 1,861). A new prefill of the same shape reuses the graphs. Prefills run in groups of at most 16,384 tokens, which bounds memory: 64 &times; 4096 peaks at 6.9 GiB on the RTX 4060 Ti and 13.7 GiB on the T4, including the base model's weights.</p>
+<p>Token ids, states, KV cache and a position counter live in fixed GPU buffers. After one eager step, the whole step is recorded twice, with and without the state write-back, and every later step replays one graph (1 kernel at batch 1, 245 in the Triton decode; the baseline step launches 1,861). A new prefill of the same shape reuses the graphs. Prefills run in groups of at most 16,384 tokens, which bounds memory: 64 &times; 4096 peaks at 6.9 GiB on the RTX 4060 Ti and 8.3 GiB on the T4, including the base model's weights.</p>
 
 <h2>Correctness</h2>
 <p>Development set: top-1 agreement {{top1:u}} (RTX 4060 Ti) and {{top1:t}} (T4), limit 98%; mean KL {{kl:u}} and {{kl:t}}, limit 1e-2. On about 472,000 positions of WikiText with random batch shapes, the RTX 4060 Ti version agrees on 98.5%, and on 58,000 positions the T4 version on 99.2%.</p>
@@ -34,8 +34,8 @@
 {{e2e}}
 
 <h2>What limits it now</h2>
-<p>Batch-1 decode is limited by reading the weights from memory. In prefill, the int8 products take about half of the time.</p>
+<p>Batch-1 decode is limited by reading the weights from memory. In prefill, the matrix products take about half of the time.</p>
 
 <h2>Existing code used</h2>
-<p>PyTorch: SDPA, CUDA graphs, embedding lookup, and cuBLAS on the T4. Group-wise int8 quantization is a standard method. The batch-1 kernel adapts the scheme of SamuelReeder/megakernels (MIT): one block per SM, a prefetch warp, and step numbers stored with the data; the file header lists the adapted parts. The rest is our own code.</p>
+<p>PyTorch: SDPA, CUDA graphs, embedding lookup, and cuBLAS on the T4. Three T4 ideas follow the public technical report of AuraFamerCode/gdn-kernel-challenge, with our own code: fp16 activations throughout, repeated K and V, and decode attention as batched products. Group-wise int8 quantization is a standard method. The batch-1 kernel adapts the scheme of SamuelReeder/megakernels (MIT): one block per SM, a prefetch warp, and step numbers stored with the data; the file header lists the adapted parts. The rest is our own code.</p>
 </body></html>

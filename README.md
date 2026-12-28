@@ -7,11 +7,11 @@ persistent CUDA kernel.
 
 ## Requirements
 - Linux with an NVIDIA GPU. Tested on an RTX 4060 Ti and a Tesla T4.
-- PyTorch 2.11 with CUDA and Triton 3.6 (the tested versions; Triton comes with PyTorch), `safetensors`, `huggingface_hub`.
+- PyTorch with CUDA and Triton (tested: 2.11 with 3.6 on the RTX 4060 Ti, 2.14 with 3.8 on the T4; Triton comes with PyTorch), `safetensors`, `huggingface_hub`.
 - `nvcc` for the batch-1 decode kernel (compute capability 8.0 and newer), found as the handout does: `GDN_NVCC`, `PATH`, or
   `/usr/local/cuda/bin`. It is compiled on first use. **Without `nvcc` everything still runs**, with a slower Triton decode at batch 1
   and a warning. Tested with nvcc 13.2; it must match the driver.
-- All other kernels are built by Triton on first use.
+- All other kernels are built by Triton on first use. The CUDA kernels for the Tesla T4 ship compiled as PTX and need no `nvcc`.
 
 ## Run
 From a clean checkout:
@@ -30,6 +30,7 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 | `submission/gdnk_kernels.py`, `gdnk_prefill.py` | the five slot kernels, with strided variants for the backbone |
 | `submission/gdnk_backbone.py`, `gdnk_quant.py`, `gdnk_lazy.py` | the backbone: model, int8 products, deferred state writes |
 | `submission/gdnk_mega.cu`, `gdnk_mega.py` | batch-1 decode in one persistent CUDA kernel, and its launcher |
+| `submission/gdnk_t4.cu`, `gdnk_t4.ptx`, `gdnk_t4.py` | CUDA kernels for the Tesla T4 (source and PTX), and their launcher |
 | `submission/docs/` | one-page description of each kernel and of the backbone |
 | `presentation/presentation.pdf` | final presentation |
 
@@ -37,12 +38,12 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 | | RTX 4060 Ti | Tesla T4 |
 |---|---|---|
 | conv1d_prefill | 26.4x | 25.0x |
-| conv1d_decode | 4.5x | 6.8x |
-| gdn_prefill | 20.1x | 2.7x |
+| conv1d_decode | 4.5x | 6.7x |
+| gdn_prefill | 20.1x | 8.7x |
 | gdn_decode | 5.2x | 5.5x |
-| gated_rmsnorm | 7.8x | 9.2x |
-| end-to-end | 5.91x | 4.73x |
-| top-1 agreement (limit 98%) | 98.8% | 99.0% |
+| gated_rmsnorm | 7.8x | 9.0x |
+| end-to-end | 5.91x | 8.65x |
+| top-1 agreement (limit 98%) | 98.8% | 99.9% |
 
 ## Credits
 - **Gated DeltaNet and its chunkwise algorithm:** Yang, Kautz and Hatamizadeh, *Gated Delta Networks: Improving Mamba2
@@ -50,6 +51,8 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 - **flash-linear-attention:** a speed reference during development. No code was copied.
 - **SamuelReeder/megakernels** (MIT licence, github.com/SamuelReeder/megakernels): `gdnk_mega.cu` adapts its scheme of one
   persistent kernel per decode step. The licence and the list of adapted parts are in the file header.
+- **AuraFamerCode/gdn-kernel-challenge** (public technical report): three ideas for the Tesla T4, namely fp16 activations throughout,
+  K and V repeated for the memory-efficient attention, and decode attention as batched products. No code was copied.
 - **Group-wise int8 quantization** is a standard published technique; the implementation is our own.
 - **The organizers' handout:** the baseline, the evaluator, and the approach of its Triton `conv1d_decode` example.
 - **PyTorch** (cuBLAS matrix products, scaled dot-product attention, CUDA graphs) and **Triton**.

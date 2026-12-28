@@ -1,8 +1,8 @@
 # Study guide: your GDN submission, from zero
 
-This describes the code of **27 December** (branch `main`). The older tag `submit-v2` has no persistent kernel, no fp16 states, no fused MLP kernel and no prefetching; it reached 5.08x on the 4060 Ti.
+This describes the code of **28 December** (branch `main`). The older tag `submit-v2` has no persistent kernel, no fp16 states, no fused MLP kernel and no prefetching; it reached 5.08x on the 4060 Ti.
 
-The T4 numbers in section 7 are from the older code; the current code gives almost the same: 4.73x, top-1 99.0%.
+The T4 numbers are from Google Colab, 28 December. On that day the T4 path was rewritten: 4.73x became 8.65x.
 
 Numbers come from `results/final_u7.json` (RTX 4060 Ti), `results/final_t4.json` (Tesla T4), `NOTES.md` and `results/night-*/results.txt`. Where a number is something I worked out by hand, it says so.
 
@@ -15,7 +15,7 @@ The code is in `submission/`.
 - The model is Qwen3.5-0.8B. It has 24 layers: 18 Gated DeltaNet (GDN) layers and 6 attention layers.
 - Part 1: we rewrote five small functions of the GDN layers as GPU kernels (in Triton).
 - Part 2: we rewrote the whole model (the "backbone"). It stores weights as int8. At batch 1, one CUDA kernel runs the whole decode step. For larger batches the step is 245 small kernels, recorded as a CUDA graph.
-- Result: **5.91x** end to end on a 4060 Ti, **4.73x** on a T4 (runs differ by about 1%). Top-1 agreement 98.8% and 99.0%. The limit is 98%.
+- Result: **5.91x** end to end on a 4060 Ti, **8.65x** on a T4 (runs differ by about 1%). Top-1 agreement 98.8% and 99.9%. The limit is 98%.
 
 ---
 
@@ -160,10 +160,10 @@ A **slot** is one of the five places where the pipeline calls your function. Spe
 | kernel | 4060 Ti | T4 | baseline kernel launches → ours |
 |---|---|---|---|
 | conv1d_prefill | 26.49x | 24.95x | 14 → 1 |
-| conv1d_decode | 4.37x | 6.32x | 7 → 1 |
-| gdn_prefill | 19.97x | 2.84x | 632 → 2 |
-| gdn_decode | 5.15x | 5.46x | 29 → 1 |
-| gated_rmsnorm | 7.36x | 8.89x | 11 → 1 |
+| conv1d_decode | 4.37x | 6.72x | 7 → 1 |
+| gdn_prefill | 19.97x | 8.68x | 632 → 2 |
+| gdn_decode | 5.15x | 5.47x | 29 → 1 |
+| gated_rmsnorm | 7.36x | 9.03x | 11 → 1 |
 
 (Launch counts: `results/night-20261225-2359/results.txt`.)
 
@@ -346,16 +346,22 @@ It needs only a few matrix products, which looks perfect for tensor cores.
 | | Ampere and newer | T4 |
 |---|---|---|
 | chunk BT | 32 | 16 |
-| value block BV | 32 | 16 |
-| warps (prep, scan) | 2, 4 | 4, 4 |
-| dot products | TF32 in prep, bf16 in scan | on ordinary fp32 units |
-| speedup | 19.97x | 2.84x |
+| value block BV | 32 | 32 |
+| warps (prep, scan) | 2, 4 | 2, 4 |
+| language | Triton | CUDA C++ (`gdnk_t4.cu`) |
+| dot products | TF32 in prep, bf16 in scan | fp16 tensor cores, fp32 sums |
+| speedup | 19.97x | 8.68x |
 
 T and attn are stored in bf16. Norms, decays, substitution and state are fp32. Worst relative errors: 3.6e-3 (o) and 2.7e-3 (state). Limits are 1.5e-2.
 
 A last chunk that is not full is **masked**: missing tokens get g = 0, β = 0, k = 0, so they change nothing.
 
-**Why is the T4 slow here?** Triton's `tl.dot` does not use the T4's tensor cores. So the matrix products run on the much slower ordinary units.
+**Why CUDA on the T4?** Triton's `tl.dot` does not use the T4's tensor cores: the compiled code has no tensor-core instruction. With Triton the T4 reached 3.4x. The two CUDA kernels issue these instructions directly (`mma.sync`, with `ldmatrix` to load operands):
+- `t4_prep`: one block of 64 threads per (chunk, head). One warp computes k kᵀ, the other q kᵀ. Then 16 threads each solve one column of T = (I + L)⁻¹.
+- `t4_scan`: one block of 128 threads per (head, 32 value columns). The state stays in registers as the fp32 sums of the tensor-core instructions.
+- q and k are scaled to unit length first. Otherwise a tiny key gives a factor near 1000, and fp16 overflows above 65504.
+
+The file `gdnk_t4.ptx` is the compiled form, so no `nvcc` is needed. If it does not load, the Triton kernels run.
 
 ---
 
@@ -387,9 +393,16 @@ Batched decode uses `_gemm_w8`. Batch 1 uses the persistent kernel (section 6.9)
 
 ### 6.4 The T4 path
 
-No bf16 tensor cores and no int8 path through Triton there. So (`DualWeight`):
+No bf16 tensor cores there. So all activations, the convolution states and the KV cache are fp16, and nothing is converted between kernels.
+Products (`DualWeight`):
 - prefill and batched decode: fp16 weights with cuBLAS;
-- batch-1 decode: int8 (it is limited by bytes read, so fewer bytes help even without tensor cores).
+- batch-1 decode: int8 with the CUDA kernel `t4_gemv`. It loads 16 weights at a time and uses `dp2a`, an instruction that multiplies two pairs of integers and adds them. The activations become 16-bit integers for this. One step went from 6.5 to 4.1 ms.
+
+Attention:
+- prefill: PyTorch's memory-efficient kernel. It needs as many K, V heads as query heads, so K and V are repeated;
+- decode: two batched cuBLAS products with a softmax between them (`attn_decode`). At batch 32 a step went from 17.9 to 13.0 ms.
+
+Three of these ideas come from another team's public report (AuraFamerCode): fp16 everywhere, repeated K and V, decode attention as batched products. The code is ours, and the documents credit them. Say this openly if asked.
 
 The T4 therefore keeps two copies of each weight matrix. This costs memory.
 
@@ -493,13 +506,13 @@ Per token and head: Sᵀk, Sᵀq and the update are each 128 × 128 multiply-add
 
 | scenario | 4060 Ti: baseline → ours (ms) | speedup | T4: baseline → ours (ms) | speedup |
 |---|---|---|---|---|
-| prefill B=1, T=4096 | 605.8 → 84.1 | 7.20x | 2554 → 749 | 3.41x |
-| prefill B=8, T=512 | 591.7 → 75.1 | 7.88x | 2236 → 440 | 5.08x |
-| decode B=1 | 12.08 → 3.13 | 3.84x | 41.16 → 6.59 | 6.24x |
-| decode B=32 | 31.78 → 5.58 | 5.70x | 94.37 → 18.73 | 5.01x |
-| **geometric mean** | | **5.94x** (final run: 5.91x) | | **4.82x** |
+| prefill B=1, T=4096 | 605.8 → 84.1 | 7.20x | 2872 → 354.5 | 8.27x |
+| prefill B=8, T=512 | 591.7 → 75.1 | 7.88x | 2426 → 288.2 | 8.47x |
+| decode B=1 | 12.08 → 3.13 | 3.84x | 42.99 → 4.12 | 10.36x |
+| decode B=32 | 31.78 → 5.58 | 5.70x | 100.6 → 12.97 | 7.72x |
+| **geometric mean** | | **5.94x** (final run: 5.91x) | | **8.65x** |
 
-The **geometric mean** of 4 numbers is the 4th root of their product. It stops one big speedup from dominating. (T4 columns: older code.)
+The **geometric mean** of 4 numbers is the 4th root of their product. It stops one big speedup from dominating. (A speedup is the median of paired ratios, so it can differ a little from the ratio of the two times.)
 
 The final scoring may use other sizes. Over 29 sizes on the 4060 Ti: decode 3.3–5.9x, prefill with 1,024 or more tokens in total about 7–9x. The weakest is one prompt of about 128 tokens: 2.9x.
 
@@ -524,7 +537,7 @@ Conv states must be exact. All our cases pass. (`study/check_interp.py` also run
 | | dev set top-1 | mismatches of 1,712 | mean KL |
 |---|---|---|---|
 | 4060 Ti | 98.77% | 21 | 1.6e-3 |
-| T4 | 99.01% | 17 | 8.4e-4 |
+| T4 | 99.94% | 1 | 5.2e-4 |
 
 ### Why top-1 is close to the limit on the 4060 Ti
 
@@ -552,7 +565,7 @@ Larger test of this exact code: about 472,000 WikiText positions with random bat
 | int8 activations in decode | 97.6% top-1 | below the limit | presentation |
 | cuBLAS loop for the T4 state pass | slower than Triton | many small launches | NOTES.md |
 | replaying short prefills as CUDA graphs | at most 1.05x | the kernels themselves take most of the time | 27 December |
-| gdn_prefill in CUDA C++ (two versions, meant for the T4) | 3–5x slower on the 4060 Ti | on a T4 they are slower too: 0.6–0.7x and 0.8–0.9x of ours | 27 December |
+| the first two gdn_prefill versions in CUDA C++ for the T4 | 0.6–0.7x and 0.8–0.9x of the Triton version | the third one (state in registers, inputs loaded ahead) is 2x faster and is used | 27–28 December |
 | all-bf16 backbone prefill (old design) | 98.7% vs 98.9% | a bit less accurate | NOTES.md |
 
 ---

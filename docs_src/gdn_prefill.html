@@ -12,24 +12,24 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li><b>1. Preparation:</b> one program per (chunk, head), all in parallel, 2 warps (4 on older GPUs). It computes the norms, g, &beta;, gc, <code>attn = (q k<sup>T</sup>)&#8857;decay</code> and L, then inverts I + L: its 16&times;16 diagonal blocks are inverted together by row substitution in fp32 registers, and the rest follows by a short exact recursion, because the off-diagonal part is nilpotent. Per chunk and head it writes T and attn, plus four numbers per token; one more matrix of the same size is scratch space for the inversion.</li>
+<li><b>1. Preparation:</b> one program per (chunk, head), all in parallel, 2 warps. It computes the norms, g, &beta;, gc, <code>attn = (q k<sup>T</sup>)&#8857;decay</code> and L, then inverts I + L: its 16&times;16 diagonal blocks are inverted together by row substitution in fp32 registers, and the rest follows by a short exact recursion, because the off-diagonal part is nilpotent. Per chunk and head it writes T and attn, plus four numbers per token; one more matrix of the same size is scratch space for the inversion.</li>
 <li><b>2. Scan:</b> one program per (32 value columns, head), 4 warps, in order over the chunks. It reads q, k and v straight from the input, applies the four formulas above with its 128&times;32 state slice in registers, and writes o directly.</li>
-<li>Chunks have 32 tokens (16 on GPUs older than Ampere, with 16 value columns and 4 warps).</li>
+<li>Chunks have 32 tokens. <b>On a T4</b> they have 16 and both stages are CUDA C++, because Triton's dots compile to ordinary fp32 instructions there: we issue the fp16 tensor-core instructions ourselves. The state stays in registers as the fp32 accumulators of its own update, and the next two chunks are loaded ahead. The kernels ship as PTX, so <code>nvcc</code> is not needed; if they do not load, Triton versions run.</li>
 </ul>
 
 <h2>Data movement and precision</h2>
 <ul>
-<li>The matrix products are tensor-core dots with fp32 accumulation: TF32 in stage 1 and bf16 operands in stage 2. T and attn are stored in bf16; norms, decays, substitution and the state are fp32.</li>
+<li>The matrix products are tensor-core dots with fp32 accumulation: TF32 in stage 1 and bf16 operands in stage 2. T and attn are stored in bf16; norms, decays, substitution and the state are fp32. On the T4 the operands are fp16, and q and k are scaled to unit length first, so that no factor can overflow.</li>
 <li>Worst relative L2 error over all checked cases: {{err:u:gdn_prefill:0}} for o and {{err:u:gdn_prefill:1}} for the state (limits 1.5e-2).</li>
 </ul>
 
-<h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Kaggle)</h2>
+<h2>Measured speedups (organizers' evaluate.py; RTX 4060 Ti, and Tesla T4 on Colab)</h2>
 {{table:gdn_prefill}}
 <p class="note">For reference, flash-linear-attention's <code>chunk_gated_delta_rule</code> took 7.5 ms at 1&times;16384 on the same RTX 4060 Ti.</p>
 
 <h2>What limits it now</h2>
-<p>The scan is about two thirds of the time. It is sequential over chunks, so at B = 1 only 64 programs run at once. On a T4, Triton's dots run on the ordinary fp32 units instead of tensor cores, which explains the smaller speedup there.</p>
+<p>The scan is about two thirds of the time. It is sequential over chunks, so at B = 1 only 64 programs run at once.</p>
 
 <h2>Existing work used</h2>
-<p>The chunkwise algorithm is from Yang, Kautz and Hatamizadeh, <i>Gated Delta Networks</i> (ICLR 2025), as in the reference. The rewriting on raw inputs, the inversion and both kernels are our own Triton code.</p>
+<p>The chunkwise algorithm is from Yang, Kautz and Hatamizadeh, <i>Gated Delta Networks</i> (ICLR 2025), as in the reference. The rewriting on raw inputs, the inversion and the kernels are our own code (Triton, and CUDA C++ for the T4).</p>
 </body></html>

@@ -87,11 +87,11 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 **25. What happens if the sequence length is not a multiple of 32?**
 "The last chunk is padded in registers. Padded tokens have g = 0, β = 0 and zero keys, so they change nothing. Their outputs are not stored."
 
-**26. Why is it only 2.8x on the T4?**
-"Triton does not use the T4's tensor cores for tl.dot, so my matrix products run on the ordinary units. The fix would be cuBLAS or CUDA with tensor-core instructions. I tried a cuBLAS loop for the state pass and it was slower, because of many small launches."
+**26. What is different on the T4?**
+"Triton does not use the T4's tensor cores for tl.dot. I saw that in the compiled code. So both stages are CUDA C++ there, with the fp16 tensor-core instructions written directly. The state stays in registers, and the next chunks are loaded ahead. That took gdn_prefill from 3.4x to 8.7x."
 
-**27. What would you try next there?**
-"I already tried two versions of the scan in CUDA C++. One uses the T4's tensor cores directly, the other avoids matrix products. Both are correct, but on the T4 they reach only 0.8 to 0.9 and 0.6 to 0.7 of my Triton version's speed, so I left them out. Next I would profile where the tensor-core version waits."
+**27. What went wrong on the way there?**
+"My first two CUDA versions were correct but slower than Triton, so I dropped them. And with fp16 operands a tiny key gave a factor near 1000, which can overflow and give NaN. Now q and k are scaled to unit length first."
 
 ## Backbone
 
@@ -120,7 +120,7 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 "A step reads about 776 MB of weights, so at least 2.8 ms with the states. I measure 3.13 ms, about 88% of the memory limit. With 245 separate kernels it was 3.83 ms, because memory went idle at every kernel boundary."
 
 **35. What happens to memory at batch 64 and length 4096?**
-"Prefill is done in groups of at most 16k tokens. On the T4 the stress test peaked at 13.1 GiB of 15. It is tight there, but it fits."
+"Prefill is done in groups of at most 16k tokens. On the T4 the stress test peaked at 8.3 GiB of 15."
 
 ## Correctness and honesty
 
@@ -138,7 +138,7 @@ Short answers in spoken style. Say them in your own words. Section numbers point
 "No. Only the model's fixed sizes: 16 heads, 128, 6144, width 4. Batch and length are free. Nothing is cached between calls. But the launch settings were tuned by timing the benchmark shapes, which the rules allow."
 
 **40. What are the weaknesses of your work?**
-"Accuracy is about half a point above the limit on large tests. Weak gdn_prefill on the T4. One prompt of about 128 tokens gains only 2.9 times. The persistent kernel needs nvcc and falls back without it. Settings tuned on only two GPUs. The int8 path never tested on A100 or H100."
+"Accuracy is about half a point above the limit on large tests. One prompt of about 128 tokens gains only 2.9 times. The persistent kernel needs nvcc and falls back without it. Settings tuned on only two GPUs. The int8 path never tested on A100 or H100."
 
 **41. Did you use AI tools?**
 "Yes, heavily, to write and tune code. The rules allow and encourage it. I directed the work, ran the measurements on real GPUs, and I can explain the design and the trade-offs." Then offer to walk through gdn_prefill on a whiteboard. *Only claim what is true for you. Practise the whiteboard walk first.*

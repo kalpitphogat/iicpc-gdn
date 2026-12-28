@@ -32,7 +32,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <p style="font-size:21pt" class="muted">Gated DeltaNet Kernel Challenge: five Triton kernels and a backbone with a persistent decode kernel</p>
 <p style="font-size:17pt;margin-top:16mm">Kalpit &middot; IICPC Winter AI Hackathon 2026 &middot; GPU Inference Optimisation track</p>
 </div>
-<div class="foot"><span>Measured with the organizers' evaluate.py on an NVIDIA RTX 4060 Ti 16 GB and a Tesla T4 (Kaggle)</span><span>1</span></div>
+<div class="foot"><span>Measured with the organizers' evaluate.py on an NVIDIA RTX 4060 Ti 16 GB and a Tesla T4 (Colab)</span><span>1</span></div>
 </div>
 
 <div class="s"><h2>Results at a glance</h2>
@@ -100,7 +100,7 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 <div class="s"><h2>End-to-end results</h2>
 {{e2e}}
 <ul style="margin-top:6mm"><li><b>Batch-1 decode</b> is limited by reading the weights from memory. Going from 245 kernels to one cut the step from 3.83 to {{e2ems:u:2}} ms on the RTX 4060 Ti.</li>
-<li><b>T4:</b> no bf16 tensor cores, so prefill and batched decode use fp16 there, and batch-1 decode uses int8.</li></ul>
+<li><b>T4:</b> no bf16 tensor cores, so all activations are fp16 there. Triton's dots do not use the T4's tensor cores at all, so gdn_prefill and the batch-1 int8 products are CUDA C++ kernels there.</li></ul>
 <div class="foot"><span></span><span>8</span></div></div>
 
 <div class="s"><h2>Where the time goes now</h2>
@@ -121,16 +121,17 @@ th { background: #eaf0f7; } td:first-child, th:first-child { text-align: left; }
 
 <div class="s"><h2>What is ours, and what we used</h2>
 <div class="cols"><div class="box"><p style="margin-top:0"><b>Our own work</b></p>
-<ul><li>All Triton kernels: the five slots, the strided variants, add+norm, silu&middot;up, attention prep and the split-K decode attention.</li>
+<ul><li>The CUDA C++ kernels for the T4.</li>
+<li>All Triton kernels: the five slots, the strided variants, add+norm, silu&middot;up, attention prep and the split-K decode attention.</li>
 <li>The gdn_prefill reformulation on raw inputs.</li>
 <li>The backbone: int8 kernels, deferred state writes, prefetching and the CUDA-graph design.</li></ul></div>
 <div class="box"><p style="margin-top:0"><b>Used, with credit</b></p>
 <ul><li>The chunkwise WY algorithm: Yang, Kautz and Hatamizadeh (ICLR 2025).</li>
 <li>Group-wise int8 quantization: a standard method.</li>
 <li>SamuelReeder/megakernels (MIT): the scheme of the persistent decode kernel.</li>
-<li>flash-linear-attention: used only as a speed reference.</li>
-<li>conv1d_decode approach: the handout's Triton example.</li>
-<li>PyTorch: cuBLAS GEMMs, SDPA flash attention (prefill) and CUDA graphs. Triton.</li></ul></div></div>
+<li>AuraFamerCode/gdn-kernel-challenge (public report): three ideas for the T4 (fp16 throughout, repeated K and V, batched decode attention).</li>
+<li>The handout's conv1d_decode example; flash-linear-attention as a speed reference.</li>
+<li>PyTorch (cuBLAS, SDPA, CUDA graphs) and Triton.</li></ul></div></div>
 <div class="foot"><span></span><span>11</span></div></div>
 
 </body></html>
