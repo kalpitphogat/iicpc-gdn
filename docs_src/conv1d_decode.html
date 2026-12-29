@@ -3,18 +3,18 @@
 <div class="sub">IICPC Winter AI Hackathon 2026, GPU track (Gated DeltaNet Kernel Challenge) &middot; Kalpit</div>
 
 <h2>What it computes</h2>
-<p>For one new token per sequence (<code>x [B, 6144]</code> bf16), it shifts the conv state <code>[B, 6144, 4]</code> left by one and appends x. The state is updated <b>in place</b>. It then computes <code>y = silu(&Sigma;<sub>j</sub> weight[c, j] &middot; state[b, c, j])</code>. The kernel is specialized for C = 6144 and K = 4; B is any value &ge; 1.</p>
+<p>For one new token per sequence (<code>x [B, 6144]</code> bf16), it shifts the conv state <code>[B, 6144, 4]</code> left by one and appends x. The state is updated in place. It then computes <code>y = silu(&Sigma;<sub>j</sub> weight[c, j] &middot; state[b, c, j])</code>. The kernel is specialized for C = 6144 and K = 4; B is any value &ge; 1.</p>
 
 <h2>How the work is divided</h2>
 <ul>
-<li>Each program owns 1024 channels of one sequence (512 for B &ge; 128; on the T4 256 for B &lt; 8, else 512). The four bf16 state values of a channel are contiguous, so they are loaded as <b>one 64-bit word</b>, and so are its four weights: one load per channel instead of four.</li>
+<li>Each program owns 1024 channels of one sequence (512 for B &ge; 128; on the T4 256 for B &lt; 8, else 512). The four bf16 state values of a channel are contiguous, so they are loaded as one 64-bit word, and so are its four weights: one load per channel instead of four.</li>
 <li><b>Shift without a copy:</b> moving the state left by one position is a 16-bit right shift of the word, with x placed in the top 16 bits. The word is then stored back in place. Each (b, c) belongs to exactly one thread, which loads the word before it stores it, so the in-place update is safe.</li>
 <li>The new state, the 4-tap dot product and SiLU are fused into a single launch. The baseline uses <code>torch.cat</code>, <code>copy_</code>, a multiply, a sum and SiLU: 7 kernels and an extra state round trip.</li>
 </ul>
 
 <h2>Data movement and precision</h2>
 <ul>
-<li>Each step reads the state, x and the weights once, and writes the state and y once. The state values are copied unchanged, so the new state is <b>bit-exact</b>, as the check requires.</li>
+<li>Each step reads the state, x and the weights once, and writes the state and y once. The state values are copied unchanged, so the new state is bit-exact, as the check requires.</li>
 <li>The products are accumulated in fp32 and the output is rounded to bf16 once. The worst relative L2 error of y is 5.4e-5 (the limit is 1e-2).</li>
 <li><b>Strided variant (own design):</b> x can have any row stride. The backbone reads the qkv columns directly from the fused projection output (row stride 8224).</li>
 </ul>

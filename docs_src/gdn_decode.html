@@ -7,7 +7,7 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li>The grid is <code>(128 / BV, B &middot; 16)</code> with 4 warps. BV = 32 value columns per program, or 16 for B &ge; 128 so more programs run at large B (on GPUs older than Ampere: one program per head for B &ge; 32). Each program owns a <b>128 &times; BV slice</b> of one head's state.</li>
+<li>The grid is <code>(128 / BV, B &middot; 16)</code> with 4 warps. BV = 32 value columns per program, or 16 for B &ge; 128 so more programs run at large B (on GPUs older than Ampere: one program per head for B &ge; 32). Each program owns a 128 &times; BV slice of one head's state.</li>
 <li>Value columns are independent in the delta rule, so each slice needs only the full q and k (128 each), its BV values of v, and two scalars. Every program recomputes the l2-norms, softplus and sigmoid itself, which costs a few hundred FLOPs and avoids a second kernel or any communication between programs.</li>
 <li>The decay, <code>S<sup>T</sup>k</code> (a reduction over the key axis), the delta, the rank-1 update, the output reduction and the in-place store are all fused. The baseline launches 29 kernels, including a full copy of the state.</li>
 </ul>

@@ -7,7 +7,7 @@
 
 <h2>How the work is divided</h2>
 <ul>
-<li>The grid is <code>(ceil(T / 32), 6144 / 128, B)</code> with 4 warps. Each program computes a <b>32-token &times; 128-channel</b> output tile.</li>
+<li>The grid is <code>(ceil(T / 32), 6144 / 128, B)</code> with 4 warps. Each program computes a 32-token &times; 128-channel output tile.</li>
 <li>For each of the 4 taps, the program loads the input tile shifted by j &minus; 3 rows, masked at the sequence start, and multiplies it by that tap's weight column. The 4 overlapping loads of a tile hit L1/L2 cache, so each input byte is read from DRAM about once.</li>
 <li><b>Fused state capture:</b> the programs of the first time-block (<code>pid_t == 0</code>) also copy rows T&minus;4..T&minus;1 into <code>conv_state [B, C, 4]</code>, zero-filling negative rows. This removes the baseline's separate pad, slice, transpose and copy kernels.</li>
 </ul>
@@ -15,7 +15,7 @@
 <h2>Data movement and precision</h2>
 <ul>
 <li>Each element is read about once and written once (4 bytes per element), with coalesced 256-byte rows. The baseline runs 4 shifted multiplies, 3 additions, a pad, SiLU and casts in fp32 over full [B, T, C] tensors.</li>
-<li>Accumulation and SiLU are in fp32, with one rounding to bf16. The state is a plain copy, so it is <b>bit-exact</b>. The worst relative L2 error of y is 1.4e-5 (the limit is 1e-2).</li>
+<li>Accumulation and SiLU are in fp32, with one rounding to bf16. The state is a plain copy, so it is bit-exact. The worst relative L2 error of y is 1.4e-5 (the limit is 1e-2).</li>
 <li><b>Strided variant (own design):</b> x can have any row stride, so the backbone convolves the qkv columns straight out of the fused projection output.</li>
 </ul>
 
