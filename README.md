@@ -43,7 +43,7 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 | gdn_decode | 5.2x | 5.5x |
 | gated_rmsnorm | 7.8x | 9.0x |
 | end-to-end | 5.91x | 8.65x |
-| top-1 agreement (limit 98%) | 98.8% | 99.9% |
+| top-1 agreement (limit 98%) | 99.2% | 99.9% |
 
 ## Credits
 - **Gated DeltaNet and its chunkwise algorithm:** Yang, Kautz and Hatamizadeh, *Gated Delta Networks: Improving Mamba2

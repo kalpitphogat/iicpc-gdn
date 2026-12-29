@@ -28,7 +28,7 @@
 <p>Token ids, states, KV cache and a position counter live in fixed GPU buffers. After one eager step, the whole step is recorded twice, with and without the state write-back, and every later step replays one graph (1 kernel at batch 1, 245 in the Triton decode; the baseline step launches 1,861). A new prefill of the same shape reuses the graphs. Prefills run in groups of at most 16,384 tokens, which bounds memory: 64 &times; 4096 peaks at 6.9 GiB on the RTX 4060 Ti and 8.3 GiB on the T4, including the base model's weights.</p>
 
 <h2>Correctness</h2>
-<p>Development set: top-1 agreement {{top1:u}} (RTX 4060 Ti) and {{top1:t}} (T4), limit 98%; mean KL {{kl:u}} and {{kl:t}}, limit 1e-2. On about 472,000 positions of WikiText with random batch shapes, the RTX 4060 Ti version agrees on 98.5%, and on 127,000 positions the T4 version on 99.8%.</p>
+<p>Development set: top-1 agreement {{top1:u}} (RTX 4060 Ti) and {{top1:t}} (T4), limit 98%; mean KL {{kl:u}} and {{kl:t}}, limit 1e-2. On about 475,000 positions of WikiText with random batch shapes, the RTX 4060 Ti version agrees on 99.0%, and on 127,000 positions the T4 version on 99.8%.</p>
 
 <h2>Measured end-to-end speedups (organizers' evaluate.py)</h2>
 {{e2e}}
