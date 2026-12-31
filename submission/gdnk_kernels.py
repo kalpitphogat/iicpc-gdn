@@ -46,6 +46,16 @@ def gated_rmsnorm(x, z, weight, eps):
 
 
 # ============================================================================ short causal convolution
+# CANDIDATE (UNVERIFIED, not for submission): autotune the tile size / warps instead of
+# the fixed BT=32, BC=128, num_warps=4, so the best config is picked per shape and GPU
+# (e.g. on the L4). A channel mask (mc) is added so any BC stays correct even when CC is
+# not a multiple of BC. Benchmark vs submit-v5's conv1d_prefill before considering a ship.
+_CONV_PREFILL_CFGS = [triton.Config({'BT': bt, 'BC': bc}, num_warps=nw, num_stages=ns)
+                      for bt in (16, 32, 64) for bc in (64, 128, 256)
+                      for nw in (4, 8) for ns in (2, 3)]
+
+
+@triton.autotune(configs=_CONV_PREFILL_CFGS, key=['T', 'CC'])
 @triton.jit
 def _conv_prefill_kernel(x_ptr, w_ptr, y_ptr, st_ptr, T, XS, CC: tl.constexpr, KK: tl.constexpr,
                          BT: tl.constexpr, BC: tl.constexpr):
@@ -54,30 +64,31 @@ def _conv_prefill_kernel(x_ptr, w_ptr, y_ptr, st_ptr, T, XS, CC: tl.constexpr, K
     b = tl.program_id(2)
     t = pid_t * BT + tl.arange(0, BT)
     c = pid_c * BC + tl.arange(0, BC)
+    mc = c < CC                                                         # channel-boundary mask: any BC is safe
     xb = x_ptr + b.to(tl.int64) * T * XS                                # 64-bit: B * T * XS can pass 2^31
     acc = tl.zeros((BT, BC), dtype=tl.float32)
     for j in tl.static_range(KK):
         tt = t - (KK - 1) + j
-        m = (tt[:, None] >= 0) & (tt[:, None] < T)
+        m = (tt[:, None] >= 0) & (tt[:, None] < T) & mc[None, :]
         xv = tl.load(xb + tt[:, None] * XS + c[None, :], mask=m, other=0.0).to(tl.float32)
-        wv = tl.load(w_ptr + c * KK + j).to(tl.float32)
+        wv = tl.load(w_ptr + c * KK + j, mask=mc, other=0.0).to(tl.float32)
         acc += xv * wv[None, :]
     y = acc * tl.sigmoid(acc)
-    tl.store(y_ptr + b.to(tl.int64) * T * CC + t[:, None] * CC + c[None, :], y.to(y_ptr.dtype.element_ty), mask=t[:, None] < T)
+    tl.store(y_ptr + b.to(tl.int64) * T * CC + t[:, None] * CC + c[None, :], y.to(y_ptr.dtype.element_ty),
+             mask=(t[:, None] < T) & mc[None, :])
     if pid_t == 0:  # the conv state: the last K inputs (zero where T-K+j < 0), an exact copy
         jj = tl.arange(0, KK)
         ts = T - KK + jj
-        sv = tl.load(xb + ts[None, :] * XS + c[:, None], mask=ts[None, :] >= 0, other=0.0)
-        tl.store(st_ptr + (b * CC + c[:, None]) * KK + jj[None, :], sv)
+        sv = tl.load(xb + ts[None, :] * XS + c[:, None], mask=(ts[None, :] >= 0) & mc[:, None], other=0.0)
+        tl.store(st_ptr + (b * CC + c[:, None]) * KK + jj[None, :], sv, mask=mc[:, None])
 
 
 def conv1d_prefill_into(x, xs, B, T, weight, st):
     """x: B*T rows of stride xs (first C columns used); writes the conv state into st [B,C,K]; returns y [B,T,C]."""
     CC, KK = weight.shape
     y = torch.empty(B, T, CC, device=x.device, dtype=x.dtype)
-    BT, BC = 32, 128
-    grid = (triton.cdiv(T, BT), triton.cdiv(CC, BC), B)
-    _conv_prefill_kernel[grid](x, weight, y, st, T, xs, CC=CC, KK=KK, BT=BT, BC=BC, num_warps=4)
+    grid = lambda META: (triton.cdiv(T, META['BT']), triton.cdiv(CC, META['BC']), B)   # autotuner sets BT, BC
+    _conv_prefill_kernel[grid](x, weight, y, st, T, xs, CC=CC, KK=KK)
     return y
 
 
