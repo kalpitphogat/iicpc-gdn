@@ -99,8 +99,16 @@ def conv1d_prefill(x, weight):
     return conv1d_prefill_into(x, CC, B, T, weight, st), st
 
 
+# CANDIDATE (UNVERIFIED, not for submission): autotune BC / warps per batch size and dtype instead of
+# the fixed heuristic. BC in (256, 512, 1024) all divide CC (CC % 1024 == 0), so no channel mask is needed.
+# B is passed only so the autotuner can key on batch size. Benchmark vs submit-v6 before any ship.
+_CONV_DECODE_CFGS = [triton.Config({'BC': bc}, num_warps=nw)
+                     for bc in (256, 512, 1024) for nw in (2, 4, 8)]
+
+
+@triton.autotune(configs=_CONV_DECODE_CFGS, key=['B', 'FP16'])
 @triton.jit
-def _conv_decode_kernel(x_ptr, st_ptr, w_ptr, y_ptr, XS, CC: tl.constexpr, BC: tl.constexpr, FP16: tl.constexpr = False):
+def _conv_decode_kernel(x_ptr, st_ptr, w_ptr, y_ptr, XS, B, CC: tl.constexpr, BC: tl.constexpr, FP16: tl.constexpr = False):
     # A channel's four bf16 values are handled as one 64-bit word (oldest value in the low bits): the shift by one position
     # is a 16-bit right shift with x in the top bits, and state and weights take one load per channel instead of four.
     b = tl.program_id(1).to(tl.int64)
@@ -126,10 +134,9 @@ def conv1d_decode_strided(x, xs, B, conv_state, weight):
     CC, KK = weight.shape
     assert KK == K and CC % 1024 == 0
     y = torch.empty(B, CC, device=x.device, dtype=x.dtype)
-    small = (1024, 4) if torch.cuda.get_device_capability(x.device) >= (8, 0) else (256, 4) if B < 8 else (512, 4)
-    BC, nw = SLOT_CFG["conv_decode"] or (small if B < 128 else (512, 2))
-    _conv_decode_kernel[(CC // BC, B)](x.view(torch.int16), conv_state.view(torch.int64), weight.view(torch.int64), y, xs,
-                                       CC=CC, BC=BC, FP16=x.dtype == torch.float16, num_warps=nw)
+    grid = lambda META: (triton.cdiv(CC, META['BC']), B)                       # autotuner sets BC and num_warps
+    _conv_decode_kernel[grid](x.view(torch.int16), conv_state.view(torch.int64), weight.view(torch.int64), y, xs, B,
+                              CC=CC, FP16=x.dtype == torch.float16)
     return y
 
 
