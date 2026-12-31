@@ -5,26 +5,7 @@
 // wait for activations. Activations cross blocks as 32-bit words (epoch << 16 | bf16 bits): a reader spins until the word
 // carries the epoch it expects, so there is no grid barrier in the step. Every wait has a timeout (see Wait).
 // The arithmetic and the bf16 roundings are those of the batch-1 path of gdnk_backbone.py. Launched by gdnk_mega.py.
-//
-// Adapted from github.com/SamuelReeder/megakernels (qwen3.5-0.8b/csrc/megakernel.cu, MIT licence below):
-//   - the overall scheme: one block per SM, a warp that only streams weights, no grid barriers;
-//   - "flag in data" activation words (there 64-bit epoch|fp32, here 32-bit epoch|bf16; 64-bit words for attention partials);
-//   - swz(): swizzled GEMV input vectors in shared memory; deq4(): bytes to floats with PRMT and one subtraction;
-//   - block_slice() and keeping the residual rows a block owns in shared memory.
-// Written for this project: the prefetch warp without TMA (cp.async / prefetch.L2 instead of a shared-memory ring), the GEMV
-// loop, the convolution inside the projection, the recurrence with deferred state writes, attention with its two-level
-// merge, and the timeout and error path.
-//
-// MIT License. Copyright (c) 2026 Samuel Reeder
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation
-// files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy,
-// modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
-// Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice
-// shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY
-// OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
-// PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
-// THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 #include <cstdint>
 #include <cstddef>
 
