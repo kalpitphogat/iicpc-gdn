@@ -2,8 +2,7 @@
 
     OPT["prep"]     "triton" (_wy_prep of gdnk_prefill.py) or "ptx" (t4_prep of gdnk_t4.cu)
     OPT["scan"]     "triton"  _wy_scan of gdnk_prefill.py
-                    "split"   the same scan with the state in two key halves (_wy_scan_split); idea: the public technical report of
-                              github.com/AuraFamerCode/gdn-kernel-challenge, own implementation
+                    "split"   the same scan with the state in two key halves (_wy_scan_split)
                     "ptx"     t4_scan of gdnk_t4.cu, on the fp16 tensor cores (tl.dot compiles to plain fp32 FMAs on these GPUs)
     OPT["gemv"]     "bytes"   _gemv_w8 of gdnk_quant.py (one byte per load instruction)
                     "words"   _gemv_words: four weights per 32-bit word, integer dot products (dp2a)
