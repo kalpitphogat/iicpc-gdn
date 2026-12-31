@@ -1,0 +1,5 @@
+# The submission itself needs only PyTorch (with CUDA) and Triton.
+# Triton ships with PyTorch's Linux wheels, so installing torch is enough.
+# (safetensors and huggingface_hub are used only by the organizers' handout in
+#  kit/ to load the model, and are already listed in kit/requirements.txt.)
+torch>=2.5
