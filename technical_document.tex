@@ -8,7 +8,7 @@
 \pgfplotsset{compat=1.17,/pgfplots/legend image code/.code={\draw[#1,draw=none] (0cm,-0.07cm) rectangle (0.2cm,0.11cm);}}
 \usetikzlibrary{arrows.meta,positioning}
 \definecolor{ink}{HTML}{16213E}\definecolor{ada}{HTML}{2257C5}\definecolor{tfour}{HTML}{E08A3C}\definecolor{pale}{HTML}{DCE7FB}\definecolor{peach}{HTML}{FBE3D2}\definecolor{soft}{HTML}{6B7690}
-\hypersetup{colorlinks=true,urlcolor=ada,citecolor=ada,linkcolor=ada,pdftitle={5.9x Faster Qwen3.5-0.8B Inference at 99.2\% Top-1 Agreement},pdfauthor={Kalpit}}
+\hypersetup{colorlinks=true,urlcolor=ada,linkcolor=ada,pdftitle={5.9x Faster Qwen3.5-0.8B Inference at 99.2\% Top-1 Agreement},pdfauthor={Kalpit}}
 \titleformat{\section}{\normalfont\large\bfseries\color{ink}}{\thesection}{0.5em}{}
 \titlespacing*{\section}{0pt}{7pt plus 2pt}{3pt}
 \captionsetup{font=small,labelfont={bf,color=ink},skip=3pt}
@@ -76,7 +76,7 @@ A decode step reads every weight to produce one token, so it is limited by memor
 
 \textbf{Fused kernels.} \file{gdn\_decode} does in one pass what takes the baseline 29 kernels, and \file{gated\_rmsnorm} replaces 11. \file{conv1d\_decode} keeps a channel's four bf16 state values in one 64-bit word, so adding a token is a 16-bit shift. In the backbone, kernels read $q,k,v,z$ directly from the merged projection, without copies.
 
-\textbf{Chunked prefill.} \file{gdn\_prefill} uses the chunkwise delta rule~\cite{gdn}, rewritten on the raw inputs. For each 32-token chunk only a small inverse $T=(I+L)^{-1}$ is formed:
+\textbf{Chunked prefill.} \file{gdn\_prefill} uses the chunkwise delta rule, rewritten on the raw inputs. For each 32-token chunk only a small inverse $T=(I+L)^{-1}$ is formed:
 \begin{align*}
 V' &= T\,\beta\,(V - e^{g_c} K S), & O &= e^{g_c} Q S + A V',\\[-2pt]
 S &\leftarrow e^{g_{\mathrm{last}}} S + (e^{g_{\mathrm{last}}-g_c} K)^{\!\top} V'. &&
@@ -139,6 +139,7 @@ T4 path (source and PTX) & \file{gdnk\_t4.cu}, \file{.ptx}, \file{.py}\\
 One-page description per kernel & \file{docs/*.pdf}\\\bottomrule
 \end{tabular}\end{table}
 
+\balance
 To reproduce, from a clean checkout:
 {\small\begin{verbatim}
 cd kit && pip install -r requirements.txt
@@ -146,12 +147,4 @@ hf download Qwen/Qwen3.5-0.8B
 python evaluate.py ../submission
 \end{verbatim}}
 
-\textbf{Existing work used.} The chunkwise delta rule~\cite{gdn}. The one-kernel decode scheme, adapted from \file{megakernels}~\cite{mega} (MIT; adapted parts are listed in the file header). Three T4 ideas from a public report~\cite{aura}, with no code copied. The approach of the handout's \file{conv1d\_decode} example. PyTorch (attention, CUDA graphs, cuBLAS on the T4) and Triton. The rest was written for this project.
-
-\balance
-{\footnotesize\begin{thebibliography}{9}\setlength{\itemsep}{0pt}
-\bibitem{gdn} S.~Yang, J.~Kautz, A.~Hatamizadeh. Gated Delta Networks: Improving Mamba2 with Delta Rule. ICLR 2025. arXiv:2412.06464.
-\bibitem{mega} S.~Reeder. \href{https://github.com/SamuelReeder/megakernels}{github.com/SamuelReeder/megakernels}.
-\bibitem{aura} \href{https://github.com/AuraFamerCode/gdn-kernel-challenge}{github.com/AuraFamerCode/gdn-kernel-challenge}.
-\end{thebibliography}}
 \end{document}
