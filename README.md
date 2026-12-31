@@ -46,16 +46,3 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 | gated_rmsnorm | 7.8x | 9.0x |
 | end-to-end | 5.91x | 8.65x |
 | top-1 agreement (limit 98%) | 99.2% | 99.9% |
-
-## Credits
-- **Gated DeltaNet and its chunkwise algorithm:** Yang, Kautz and Hatamizadeh, *Gated Delta Networks: Improving Mamba2
-  with Delta Rule*, ICLR 2025 (arXiv 2412.06464).
-- **flash-linear-attention:** a speed reference during development. No code was copied.
-- **SamuelReeder/megakernels** (MIT licence, github.com/SamuelReeder/megakernels): `gdnk_mega.cu` adapts its scheme of one
-  persistent kernel per decode step. The licence and the list of adapted parts are in the file header.
-- **AuraFamerCode/gdn-kernel-challenge** (public technical report): three ideas for the Tesla T4, namely fp16 activations throughout,
-  K and V repeated for the memory-efficient attention, and decode attention as batched products. No code was copied.
-- **Group-wise int8 quantization** is a standard published technique; the implementation is our own.
-- **The organizers' handout:** the baseline, the evaluator, and the approach of its Triton `conv1d_decode` example.
-- **PyTorch** (cuBLAS matrix products, scaled dot-product attention, CUDA graphs) and **Triton**.
-- **Model:** Qwen/Qwen3.5-0.8B (Apache 2.0).
