@@ -16,7 +16,7 @@ persistent CUDA kernel.
 ## Run
 From a clean checkout:
 ```
-cd kit                                   # the organizers' handout, unmodified
+cd kit                                   # the evaluator from the organizers' handout, unmodified
 pip install -r requirements.txt
 hf download Qwen/Qwen3.5-0.8B            # or set GDN_MODEL_PATH to a local copy
 python evaluate.py ../submission         # full check; writes ../submission/score.json
@@ -26,6 +26,7 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 ## Layout
 | path | contents |
 |---|---|
+| `technical_document.pdf`, `technical_document.tex` | **start here:** two-page technical document and its LaTeX source |
 | `submission/solution.py` | entry point: the five kernels and `Backbone` |
 | `submission/gdnk_kernels.py`, `gdnk_prefill.py` | the five slot kernels, with strided variants for the backbone |
 | `submission/gdnk_backbone.py`, `gdnk_quant.py`, `gdnk_lazy.py` | the backbone: model, int8 products, deferred state writes |
@@ -33,6 +34,7 @@ Add `--quick` for a faster run, or `--share-weights` on GPUs with little memory.
 | `submission/gdnk_t4.cu`, `gdnk_t4.ptx`, `gdnk_t4.py` | CUDA kernels for the Tesla T4 (source and PTX), and their launcher |
 | `submission/docs/` | one-page description of each kernel and of the backbone |
 | `presentation/presentation.pdf` | final presentation |
+| `kit/` | the organizers' evaluator, baseline and development data |
 
 ## Results (organizers' `evaluate.py`, full run)
 | | RTX 4060 Ti | Tesla T4 |

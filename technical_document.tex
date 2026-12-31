@@ -1,0 +1,157 @@
+% Technical document, Gated DeltaNet Kernel Challenge. Build: tectonic technical_document.tex (or pdflatex, twice)
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage[margin=16mm,top=15mm,bottom=16mm,columnsep=7mm]{geometry}
+\usepackage{microtype,balance,booktabs,xcolor,titlesec,caption,enumitem,tikz,pgfplots}
+\usepackage[hidelinks]{hyperref}
+\pgfplotsset{compat=1.17,/pgfplots/legend image code/.code={\draw[#1,draw=none] (0cm,-0.07cm) rectangle (0.2cm,0.11cm);}}
+\usetikzlibrary{arrows.meta,positioning}
+\definecolor{ink}{HTML}{16213E}\definecolor{ada}{HTML}{2257C5}\definecolor{tfour}{HTML}{E08A3C}\definecolor{pale}{HTML}{DCE7FB}\definecolor{peach}{HTML}{FBE3D2}\definecolor{soft}{HTML}{6B7690}
+\hypersetup{colorlinks=true,urlcolor=ada,citecolor=ada,linkcolor=ada,pdftitle={5.9x Faster Qwen3.5-0.8B Inference at 99.2\% Top-1 Agreement},pdfauthor={Kalpit}}
+\titleformat{\section}{\normalfont\large\bfseries\color{ink}}{\thesection}{0.5em}{}
+\titlespacing*{\section}{0pt}{7pt plus 2pt}{3pt}
+\captionsetup{font=small,labelfont={bf,color=ink},skip=3pt}
+\setlist{nosep,leftmargin=1.2em}
+\setlength{\textfloatsep}{8pt plus 2pt}\setlength{\floatsep}{8pt plus 2pt}\setlength{\intextsep}{7pt}
+\setlength{\parskip}{2pt}
+\newcommand{\file}[1]{{\small\texttt{#1}}}
+\newcommand{\x}{\ensuremath{\times}}
+\begin{document}
+\twocolumn[{\begin{center}
+{\LARGE\bfseries\color{ink} 5.9\x{} Faster Qwen3.5-0.8B Inference at 99.2\% Top-1 Agreement\par}\vspace{5pt}
+{\large Kalpit, IIIT Bangalore\par}\vspace{2pt}
+{\small IICPC Winter AI Hackathon 2026, GPU Optimisation Track: Gated DeltaNet Kernel Challenge \quad \url{https://github.com/kalpitphogat/gdn-kernel-challenge}}
+\end{center}\vspace{1pt}
+\begin{center}\begin{minipage}{0.93\textwidth}\small
+\textbf{Summary.} Five GPU kernels and a complete backbone run Qwen3.5-0.8B \textbf{5.9\x} faster than the organizers' baseline on an RTX~4060~Ti and \textbf{8.7\x} faster on a Tesla~T4 (geometric mean of the four end-to-end scenarios). All five kernels pass every correctness case. The model picks the same next token as the original at \textbf{99.2\%} of positions (limit 98\%). Most of the gain comes from moving less data: int8 weights, fused kernels, and a batch-1 decode step that runs as one persistent CUDA kernel.
+\end{minipage}\end{center}\vspace{6pt}}]
+
+\section{Results}
+Speeds and development-set accuracy come from the organizers' \file{evaluate.py}. Each speedup is relative to the baseline on the same GPU.
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}\begin{axis}[ybar,bar width=10pt,width=\columnwidth,height=46mm,ymin=0,ymax=12.4,ylabel={speedup (\x)},ylabel style={font=\small},
+symbolic x coords={P1,P8,D1,D32},xtick=data,xticklabels={{prefill\\1\x4096},{prefill\\8\x512},{decode\\batch 1},{decode\\batch 32}},x tick label style={align=center,font=\footnotesize},y tick label style={font=\footnotesize},
+enlarge x limits=0.17,axis lines*=left,ymajorgrids,grid style={gray!20},nodes near coords,every node near coord/.append style={font=\scriptsize,/pgf/number format/.cd,fixed,fixed zerofill,precision=1},legend style={draw=none,fill=none,font=\footnotesize,at={(0.01,1.02)},anchor=north west,legend columns=2,/tikz/every even column/.append style={column sep=5pt}},legend image code/.code={\draw[#1,draw=none] (0cm,-0.07cm) rectangle (0.2cm,0.11cm);}]
+\addplot[fill=ada,draw=none] coordinates {(P1,7.22) (P8,7.85) (D1,3.79) (D32,5.70)};
+\addplot[fill=tfour,draw=none] coordinates {(P1,8.27) (P8,8.47) (D1,10.36) (D32,7.72)};
+\legend{RTX 4060 Ti,Tesla T4}\end{axis}\end{tikzpicture}
+\caption{End-to-end speedup (times in Table~\ref{tab:ms}).}\label{fig:e2e}\end{figure}
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}\begin{axis}[xbar,bar width=5.5pt,width=0.86\columnwidth,height=50mm,xmin=0,xmax=30,xlabel={speedup (\x)},xlabel style={font=\small},
+symbolic y coords={cd,gd,rn,gp,cp},ytick=data,yticklabels={conv1d\_decode,gdn\_decode,gated\_rmsnorm,gdn\_prefill,conv1d\_prefill},y tick label style={font=\footnotesize\ttfamily},x tick label style={font=\footnotesize},enlarge y limits=0.13,axis lines*=left,xmajorgrids,grid style={gray!20},nodes near coords,every node near coord/.append style={font=\scriptsize,/pgf/number format/.cd,fixed,fixed zerofill,precision=1},legend style={draw=none,fill=none,font=\footnotesize,at={(0.99,0.03)},anchor=south east},reverse legend,legend image code/.code={\draw[#1,draw=none] (0cm,-0.07cm) rectangle (0.2cm,0.11cm);}]
+\addplot[fill=tfour,draw=none] coordinates {(6.72,cd) (5.47,gd) (9.03,rn) (8.68,gp) (24.95,cp)};
+\addplot[fill=ada,draw=none] coordinates {(4.54,cd) (5.16,gd) (7.75,rn) (20.06,gp) (26.40,cp)};
+\legend{Tesla T4,RTX 4060 Ti}\end{axis}\end{tikzpicture}
+\caption{Kernel speedup, geometric mean over the benchmark shapes.}\label{fig:kernels}\end{figure}
+
+\begin{table}[h]\centering\footnotesize\setlength{\tabcolsep}{4.5pt}\caption{End-to-end times in ms, baseline $\rightarrow$ this work.}\label{tab:ms}
+\begin{tabular}{@{}lrr@{}}\toprule
+ & RTX 4060 Ti & Tesla T4\\\midrule
+Prefill, $1\times4096$ & 605.7 $\rightarrow$ 83.9 & 2872 $\rightarrow$ 354.5\\
+Prefill, $8\times512$ & 591.6 $\rightarrow$ 75.3 & 2426 $\rightarrow$ 288.2\\
+Decode step, batch 1 & 11.9 $\rightarrow$ 3.13 & 43.0 $\rightarrow$ 4.12\\
+Decode step, batch 32 & 31.8 $\rightarrow$ 5.58 & 100.6 $\rightarrow$ 12.97\\\midrule
+Geometric mean & \textbf{5.9\x} & \textbf{8.7\x}\\\bottomrule
+\end{tabular}\par\vspace{3pt}
+\parbox{0.95\columnwidth}{\scriptsize RTX~4060~Ti speeds were measured on an idle GPU just before the last change (fp16 logits). The final version gave 5.6\x{} on the same GPU while other users shared it.}\end{table}
+
+\begin{table}[h]\centering\footnotesize\setlength{\tabcolsep}{4.5pt}\caption{Correctness against the base model.}\label{tab:acc}
+\begin{tabular}{@{}lrrr@{}}\toprule
+ & limit & 4060 Ti & T4\\\midrule
+Top-1, development set (1,712) & $\ge$ 98\% & 99.2\% & 99.9\%\\
+Mean KL, development set & $\le 10^{-2}$ & $1.3\!\cdot\!10^{-3}$ & $5.2\!\cdot\!10^{-4}$\\
+Top-1, WikiText, random shapes & $\ge$ 98\% & 99.0\% & 99.8\%\\
+\quad positions tested & & 475,351 & 126,510\\
+Kernels passing all cases & 5 of 5 & 5 of 5 & 5 of 5\\\bottomrule
+\end{tabular}\end{table}
+
+\section{Why the baseline is slow}
+A decode step reads every weight to produce one token, so it is limited by memory bandwidth, not arithmetic. The baseline also launches 1,861 GPU kernels per step, and memory sits idle between them. Prefill does more arithmetic per byte, so there the matrix products themselves must get faster.
+
+\section{Method}
+\textbf{int8 weights.} Each row is stored as int8 with one scale per group of 64 columns. The scale is the best of 31 candidates $s$ by squared rounding error, $\min_s \sum_i (w_i - s\,\mathrm{round}(w_i/s))^2$. Decode keeps activations in bf16, so only the weights are approximated. Prefill also quantizes activations and uses int8 tensor cores. Projections that share an input are merged, leaving 4 matrix products per layer instead of 7--8.
+
+\textbf{Fused kernels.} \file{gdn\_decode} does in one pass what takes the baseline 29 kernels, and \file{gated\_rmsnorm} replaces 11. \file{conv1d\_decode} keeps a channel's four bf16 state values in one 64-bit word, so adding a token is a 16-bit shift. In the backbone, kernels read $q,k,v,z$ directly from the merged projection, without copies.
+
+\textbf{Chunked prefill.} \file{gdn\_prefill} uses the chunkwise delta rule~\cite{gdn}, rewritten on the raw inputs. For each 32-token chunk only a small inverse $T=(I+L)^{-1}$ is formed:
+\begin{align*}
+V' &= T\,\beta\,(V - e^{g_c} K S), & O &= e^{g_c} Q S + A V',\\[-2pt]
+S &\leftarrow e^{g_{\mathrm{last}}} S + (e^{g_{\mathrm{last}}-g_c} K)^{\!\top} V'. &&
+\end{align*}
+The large intermediates of the usual form are never written to memory, and the state stays in registers for the whole scan.
+
+\textbf{Deferred state writes.} A decode step needs only $S^{\top}k$ and $S^{\top}q$. Seven steps out of eight append a rank-one update to a short history; the eighth writes the state back (Fig.~\ref{fig:defer}). The arithmetic is unchanged and state traffic is roughly halved.
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}[font=\scriptsize]
+\foreach \r/\n in {0.62/Baseline,0/This work} \node[anchor=east] at (-0.1,\r+0.2) {\n};
+\foreach \i in {0,...,7} {\fill[peach] (\i*0.82,0.62) rectangle ++(0.74,0.4); \node[tfour!60!black] at (\i*0.82+0.37,0.82) {write};}
+\foreach \i in {0,...,6} {\fill[pale] (\i*0.82,0) rectangle ++(0.74,0.4); \node[ada] at (\i*0.82+0.37,0.2) {note};}
+\fill[peach] (7*0.82,0) rectangle ++(0.74,0.4); \node[tfour!60!black] at (7*0.82+0.37,0.2) {write};
+\foreach \i in {1,...,8} \node[text=soft] at (\i*0.82-0.45,-0.2) {\i};
+\end{tikzpicture}
+\caption{State writes over eight decode steps. A ``note'' stores two vectors per head instead of a $128\times128$ matrix.}\label{fig:defer}\end{figure}
+
+\textbf{One persistent decode kernel.} At batch~1 the whole step is a single CUDA kernel (Fig.~\ref{fig:mega}), replayed as a CUDA graph. It is checked and timed against the Triton decode when the model loads. If \file{nvcc} is missing or the check fails, the Triton decode is used: the results stay correct, and the end-to-end speedup was 5.4--5.6\x{} in two such runs.
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}[font=\footnotesize,>={Stealth[length=4pt]}]
+\node[anchor=west] at (0,2.62) {\textbf{Baseline:} 1,861 launches, with idle gaps between them};
+\foreach \i in {0,...,12} \fill[tfour] (\i*0.62,2.0) rectangle ++(0.36,0.36);
+\node[text=soft] at (8.2,2.18) {\dots};
+\node[anchor=west] at (0,1.52) {\textbf{This work:} one launch, 24 layers and the LM head};
+\fill[ada] (0,0.86) rectangle (8.05,1.3);\node[white] at (4,1.08) {8 warps per block compute layer $n$};
+\fill[pale] (0,0.34) rectangle (8.05,0.78);\node[ink] at (4,0.56) {1 warp per block prefetches the next weights};
+\draw[->,ink] (0,0.14)--(8.05,0.14) node[midway,below=0pt] {time};
+\end{tikzpicture}
+\caption{Batch-1 decode (schematic). Blocks pass values as 32-bit words that carry a step number, so no grid-wide barrier is needed.}\label{fig:mega}\end{figure}
+
+\textbf{Precision.} State arithmetic is fp32, because errors there would build up over many tokens. Logits are fp16, whose finer steps avoid the ties that bf16 creates between close tokens.
+
+\textbf{Tesla T4.} This GPU has no bf16 tensor cores, so a separate fp16 path is used. Its CUDA kernels ship as PTX and need no compiler.
+
+\section{What limits it now}
+\begin{figure}[h]\centering
+\begin{tikzpicture}\begin{axis}[xbar stacked,bar width=11pt,width=0.86\columnwidth,height=30mm,xmin=0,xmax=100,xlabel={share of GPU time (\%)},xlabel style={font=\small},symbolic y coords={d,p},ytick=data,yticklabels={{decode, batch 32},{prefill, 1\x4096}},y tick label style={font=\footnotesize},x tick label style={font=\footnotesize},enlarge y limits=0.55,axis lines*=left,legend style={draw=none,fill=none,font=\scriptsize,at={(0.34,1.1)},anchor=south,legend columns=5,/tikz/every even column/.append style={column sep=2.5pt}}]
+\addplot[fill=ada,draw=white] coordinates {(61.5,d) (54.9,p)};
+\addplot[fill=tfour,draw=white] coordinates {(24.4,d) (13.2,p)};
+\addplot[fill=ink,draw=white] coordinates {(8.6,d) (14.7,p)};
+\addplot[fill=soft,draw=white] coordinates {(2.8,d) (8.3,p)};
+\addplot[fill=gray!35,draw=white] coordinates {(2.7,d) (8.9,p)};
+\legend{int8 products,GDN state,attention,conv,rest}\end{axis}\end{tikzpicture}
+\caption{Where the time goes now (PyTorch profiler, RTX~4060~Ti).}\label{fig:share}\end{figure}
+
+The int8 products take over half of the time. At their largest benchmark sizes, \file{conv1d\_prefill}, \file{gdn\_decode} and \file{gated\_rmsnorm} already reach 85--89\% of the card's 288\,GB/s. \textbf{Not yet measured:} an NVIDIA~L4. The RTX~4060~Ti is of the same Ada generation, but its results may not carry over exactly.
+
+\section{Where to find it, and how to check it}
+\begin{table}[h]\centering\small\caption{Each claim and the code behind it (in \file{submission/}).}\label{tab:map}
+\begin{tabular}{@{}ll@{}}\toprule
+int8 weights, 31 candidate scales & \file{gdnk\_quant.py}\\
+Fused kernels, 64-bit conv state & \file{gdnk\_kernels.py}\\
+Chunked \file{gdn\_prefill} & \file{gdnk\_prefill.py}\\
+Deferred state writes (period 8) & \file{gdnk\_lazy.py}\\
+Persistent batch-1 decode kernel & \file{gdnk\_mega.cu}, \file{.py}\\
+Backbone, merged projections, graphs & \file{gdnk\_backbone.py}\\
+T4 path (source and PTX) & \file{gdnk\_t4.cu}, \file{.ptx}, \file{.py}\\
+One-page description per kernel & \file{docs/*.pdf}\\\bottomrule
+\end{tabular}\end{table}
+
+To reproduce, from a clean checkout:
+{\small\begin{verbatim}
+cd kit && pip install -r requirements.txt
+hf download Qwen/Qwen3.5-0.8B
+python evaluate.py ../submission
+\end{verbatim}}
+
+\textbf{Existing work used.} The chunkwise delta rule~\cite{gdn}. The one-kernel decode scheme, adapted from \file{megakernels}~\cite{mega} (MIT; adapted parts are listed in the file header). Three T4 ideas from a public report~\cite{aura}, with no code copied. The approach of the handout's \file{conv1d\_decode} example. PyTorch (attention, CUDA graphs, cuBLAS on the T4) and Triton. The rest was written for this project.
+
+\balance
+{\footnotesize\begin{thebibliography}{9}\setlength{\itemsep}{0pt}
+\bibitem{gdn} S.~Yang, J.~Kautz, A.~Hatamizadeh. Gated Delta Networks: Improving Mamba2 with Delta Rule. ICLR 2025. arXiv:2412.06464.
+\bibitem{mega} S.~Reeder. \href{https://github.com/SamuelReeder/megakernels}{github.com/SamuelReeder/megakernels}.
+\bibitem{aura} \href{https://github.com/AuraFamerCode/gdn-kernel-challenge}{github.com/AuraFamerCode/gdn-kernel-challenge}.
+\end{thebibliography}}
+\end{document}
